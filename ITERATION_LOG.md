@@ -494,3 +494,17 @@
     - **HEVC/H.265 1080p60 MP4**: **`2.36 s (152.9 fps)`**, **`6.2 MB`** (`30%` smaller than `8.8 MB` H.264!), verified `6.000s 1920x1080 video=1 audio=1` via Apple `AVFoundation`.
     - **Pure-Rust GIF89a**: `90 frames 540×304 @15fps` in **`1.82 s`** (`3.7 MB`), verified `90` decodable frames via Apple `ImageIO`.
 - **Next-Round Plan (`v2.8.0`)**: Upgrade AI-native quality & CI loop with **WCAG 2.1 Luminance Contrast Audit + Autofix** inside `kyne eval` (sampling real rendered background luminance behind every text box!) AND **`kyne diff <a.png|a.kyne> <b.png|b.kyne>`** (PSNR, structural similarity SSIM, max delta, and visual heatmap diff PNG export)!
+
+---
+
+## `v2.8.0` — WCAG 2.1 Luminance Contrast Autofix & `kyne diff` Perceptual Visual Regression (`PSNR`/`SSIM` + Heatmap)
+- **Changes**:
+  - Upgraded `kyne-cpu::eval` with **WCAG 2.1 Text-vs-Background Contrast Ratio Auditing** (`sample_perimeter_luma` using robust median perimeter sampling around each rendered text bounding box + accurate scaled stroke widths in `scale_scene_for_probe`). Flags `low_contrast` (`ratio < 2.4:1` on opaque unshadowed text) and deterministically `--autofix`es dark-on-dark (`#F8FAFC` + crisp contrast shadow) and light-on-light (`#0F172A`) legibility bugs.
+  - Added **`kyne diff <a.png|a.kyne> <b.png|b.kyne> [--frame N] [-o heatmap.png]`** in `kyne-cli` computing `psnr_db`, 8×8 block `ssim`, `mae`, `max_delta`, `changed_pixels_pct`, and exporting an amplified perceptual diff heatmap PNG for CI visual regression & GPU-vs-CPU parity verification.
+  - Added `eval::tests::detects_and_autofixes_low_contrast_text` unit test.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` (**35/35 passed**), `cargo test -p kyne-cli --no-default-features` (**8/8 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.01 MiB` (`1,059,056 B`)**, **`kyne` = `2.41 MiB` (`2,527,968 B`)**.
+  - Live `kyne eval` across all 3 flagship showcases: **ALL PASSED (`0` issues, `49.7–166.5 ms`)** with WCAG contrast enabled.
+  - Live `kyne diff` GPU-vs-CPU parity check on Showcase 01 8-frame Contact Sheet (`1990×582`): **`PSNR = 41.27 dB`**, **`SSIM = 0.983`**, **`MAE = 0.335/255`** (heatmap visually audited via `read_file`); identical `.kyne` determinism check **`SSIM = 1.000`**, **`MAE = 0.0`**.
+- **Next-Round Plan (`v2.9.0`)**: Author **two brand-new commercial flagship showcases** exercising all `v2.3–v2.7` capabilities — **Showcase 04 (`9:16` Vertical `1080×1920 @ 60fps` Audio-Reactive Viral Short** with organic `mesh` aurora, 360° FFT `audio_viz ring` + `bars`, kinetic `stagger=word`/`mask` + glowing `karaoke` captions) and **Showcase 05 (`1920×1080 @ 60fps` Stripe/Vercel Tech Architecture Film** with animated `grid lines`/`perspective`, glowing `trim_start`/`trim_end` + `tip_glow` SVG fiber-optic pipelines, procedural `poly` nodes, and live oscilloscope `audio_viz wave`) — both visually audited via `read_file`!

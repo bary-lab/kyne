@@ -31,6 +31,7 @@ pub fn run_cli(args: &[String], bin_name: &str) -> Result<(), String> {
         "eval" => cmd_eval(&args[1..]),
         "inspect" => cmd_inspect(&args[1..]),
         "bench" => cmd_bench(&args[1..], bin_name),
+        "diff" => cmd_diff(&args[1..]),
         "render" => cmd_render(&args[1..]),
         "preview" => cmd_preview(&args[1..]),
         other => Err(format!("unknown subcommand `{other}` (run `{bin_name} --help`)")),
@@ -45,6 +46,7 @@ USAGE:
   {bin_name} render <script.kyne> -o <out.mp4|out.gif|out.png|out.wav|dir/f_%04d.png> [--frame N] [--w W --h H] [--fps F] [--codec h264|hevc] [--gif-fps 20] [--gif-w 640] [--cpu] [--encoder auto|native|ffmpeg]
   {bin_name} preview <script.kyne> -o <sheet.png> [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
   {bin_name} eval <script.kyne> [--autofix] [--write <fixed.json>]
+  {bin_name} diff <a.png|a.kyne> <b.png|b.kyne> [--frame N] [-o diff.png]
   {bin_name} bench <script.kyne> [--frames N] [--cpu] [--json]
   {bin_name} mcp                                        Start Slim 5-tool MCP stdio server (< 1,000 tokens)
   {bin_name} inspect <script.kyne>
@@ -812,5 +814,178 @@ fn cmd_bench(args: &[String], bin_name: &str) -> Result<(), String> {
             bin_bytes as f64 / (1024.0 * 1024.0)
         );
     }
+    Ok(())
+}
+
+fn load_or_render_fb(arg: &str, frame_idx: u32) -> Result<FrameBuffer, String> {
+    let p = Path::new(arg);
+    if p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+    {
+        return FrameBuffer::load_png(p);
+    }
+    let scene = load_scene_arg(arg)?;
+    #[cfg(feature = "gpu")]
+    if let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height) {
+        return gpu.render_frame_fb(&scene, frame_idx);
+    }
+    Ok(render_frame(&scene, frame_idx))
+}
+
+fn cmd_diff(args: &[String]) -> Result<(), String> {
+    if args.len() < 2 {
+        return Err("diff requires <a.png|a.kyne> <b.png|b.kyne>".into());
+    }
+    let a_arg = &args[0];
+    let b_arg = &args[1];
+    let mut frame_idx = 0u32;
+    let mut diff_out: Option<PathBuf> = None;
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--frame" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    frame_idx = v.parse().unwrap_or(0);
+                }
+            }
+            "-o" | "--out" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    diff_out = Some(PathBuf::from(v));
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    let fb_a = load_or_render_fb(a_arg, frame_idx)?;
+    let fb_b_raw = load_or_render_fb(b_arg, frame_idx)?;
+    let fb_b = if fb_b_raw.width == fb_a.width && fb_b_raw.height == fb_a.height {
+        fb_b_raw
+    } else {
+        fb_b_raw.resize_bilinear(fb_a.width, fb_a.height)
+    };
+    let ra = fb_a.to_rgba8_bytes();
+    let rb = fb_b.to_rgba8_bytes();
+    let w = fb_a.width as usize;
+    let h = fb_a.height as usize;
+    let n_px = (w * h).max(1);
+
+    let mut mse_sum = 0.0f64;
+    let mut mae_sum = 0.0f64;
+    let mut max_delta = 0u8;
+    let mut changed_px = 0usize;
+    let mut diff_rgba = if diff_out.is_some() {
+        vec![0u8; n_px * 4]
+    } else {
+        Vec::new()
+    };
+
+    for idx in 0..n_px {
+        let o = idx * 4;
+        let dr = (ra[o] as i32 - rb[o] as i32).unsigned_abs() as u8;
+        let dg = (ra[o + 1] as i32 - rb[o + 1] as i32).unsigned_abs() as u8;
+        let db = (ra[o + 2] as i32 - rb[o + 2] as i32).unsigned_abs() as u8;
+        mse_sum += (dr as f64).powi(2) + (dg as f64).powi(2) + (db as f64).powi(2);
+        mae_sum += (dr as f64) + (dg as f64) + (db as f64);
+        let dmax = dr.max(dg).max(db);
+        if dmax > max_delta {
+            max_delta = dmax;
+        }
+        if dmax > 2 {
+            changed_px += 1;
+        }
+        if !diff_rgba.is_empty() {
+            let gray = ((ra[o] as u16 * 54 + ra[o + 1] as u16 * 183 + ra[o + 2] as u16 * 19) >> 8)
+                as u8
+                / 3;
+            if dmax > 2 {
+                let heat = ((dmax as f32 / 48.0).clamp(0.0, 1.0) * 255.0) as u8;
+                diff_rgba[o] = 255;
+                diff_rgba[o + 1] = 255u8.saturating_sub(heat);
+                diff_rgba[o + 2] = (heat / 2).saturating_add(40);
+                diff_rgba[o + 3] = 255;
+            } else {
+                diff_rgba[o] = gray;
+                diff_rgba[o + 1] = gray;
+                diff_rgba[o + 2] = gray;
+                diff_rgba[o + 3] = 255;
+            }
+        }
+    }
+
+    let mse = mse_sum / (n_px as f64 * 3.0);
+    let mae = mae_sum / (n_px as f64 * 3.0);
+    let psnr = if mse <= 1e-12 {
+        99.99
+    } else {
+        10.0 * (255.0 * 255.0 / mse).log10()
+    };
+
+    // Fast 8x8 block luma SSIM
+    let mut ssim_sum = 0.0f64;
+    let mut ssim_cnt = 0usize;
+    let c1 = (0.01 * 255.0_f64).powi(2);
+    let c2 = (0.03 * 255.0_f64).powi(2);
+    for by in (0..h.saturating_sub(7)).step_by(8) {
+        for bx in (0..w.saturating_sub(7)).step_by(8) {
+            let (mut ma, mut mb) = (0.0f64, 0.0f64);
+            let mut la = [0.0f64; 64];
+            let mut lb = [0.0f64; 64];
+            for dy in 0..8 {
+                for dx in 0..8 {
+                    let o = ((by + dy) * w + (bx + dx)) * 4;
+                    let va = 0.2126 * ra[o] as f64 + 0.7152 * ra[o + 1] as f64 + 0.0722 * ra[o + 2] as f64;
+                    let vb = 0.2126 * rb[o] as f64 + 0.7152 * rb[o + 1] as f64 + 0.0722 * rb[o + 2] as f64;
+                    la[dy * 8 + dx] = va;
+                    lb[dy * 8 + dx] = vb;
+                    ma += va;
+                    mb += vb;
+                }
+            }
+            ma /= 64.0;
+            mb /= 64.0;
+            let (mut va, mut vb, mut cov) = (0.0f64, 0.0f64, 0.0f64);
+            for k in 0..64 {
+                let da = la[k] - ma;
+                let db = lb[k] - mb;
+                va += da * da;
+                vb += db * db;
+                cov += da * db;
+            }
+            va /= 63.0;
+            vb /= 63.0;
+            cov /= 63.0;
+            let ssim_b = ((2.0 * ma * mb + c1) * (2.0 * cov + c2))
+                / ((ma * ma + mb * mb + c1) * (va + vb + c2));
+            ssim_sum += ssim_b;
+            ssim_cnt += 1;
+        }
+    }
+    let ssim = if ssim_cnt > 0 {
+        ssim_sum / ssim_cnt as f64
+    } else {
+        1.0
+    };
+
+    if let Some(ref out_p) = diff_out {
+        let diff_fb = FrameBuffer::from_rgba8_bytes(fb_a.width, fb_a.height, &diff_rgba);
+        diff_fb.save_png(out_p)?;
+    }
+
+    let report = serde_json::json!({
+        "width": fb_a.width,
+        "height": fb_a.height,
+        "psnr_db": (psnr * 100.0).round() / 100.0,
+        "ssim": (ssim * 10_000.0).round() / 10_000.0,
+        "mae": (mae * 1000.0).round() / 1000.0,
+        "max_delta": max_delta,
+        "changed_pixels_pct": ((changed_px as f64 / n_px as f64 * 100.0) * 1000.0).round() / 1000.0,
+        "diff_image": diff_out.map(|p| p.display().to_string()),
+    });
+    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
     Ok(())
 }

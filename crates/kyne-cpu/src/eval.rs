@@ -73,6 +73,7 @@ fn evaluate_once(scene: &Scene) -> EvalReport {
     let mut black_frames = 0usize;
     let mut overexposed_frames = 0usize;
     let mut max_clipped_pct = 0.0f32;
+    let mut probe_fbs: Vec<crate::framebuffer::FrameBuffer> = Vec::with_capacity(probe_count);
 
     for k in 0..probe_count {
         let fi = if probe_count == 1 {
@@ -84,7 +85,8 @@ fn evaluate_once(scene: &Scene) -> EvalReport {
         let t = fi as f32 / fps;
         let fb = render_frame(&probe_scene, fi);
         let rgba = fb.to_rgba8_bytes();
-        let n_px = (fb.width as usize * fb.height as usize).max(1);
+        probe_fbs.push(fb);
+        let n_px = (probe_scene.canvas.width as usize * probe_scene.canvas.height as usize).max(1);
         let mut sum_luma = 0.0f64;
         let mut max_luma = 0.0f32;
         let mut clipped = 0usize;
@@ -163,6 +165,7 @@ fn evaluate_once(scene: &Scene) -> EvalReport {
                 content,
                 size,
                 weight,
+                fill,
                 align,
                 tracking,
                 line_height,
@@ -218,6 +221,34 @@ fn evaluate_once(scene: &Scene) -> EvalReport {
                     });
                 }
                 boxes.push((l.layer.id.clone(), x0, y0, x1, y1));
+
+                // WCAG 2.1 Text-vs-Background Contrast Ratio check on real rendered probe pixels
+                let has_strong_shadow = l
+                    .layer
+                    .shadow
+                    .is_some_and(|sh| sh.blur >= 4.0 && sh.color.a >= 190);
+                if l.world_opacity >= 0.70
+                    && !has_strong_shadow
+                    && let Some(pfb) = probe_fbs.get(k)
+                    && !flagged_layers.contains(&format!("contrast:{}", l.layer.id))
+                {
+                    let fg_luma = fill.sample_uv(0.5, 0.5).luma().clamp(0.0, 1.0);
+                    let bg_luma = sample_perimeter_luma(pfb, x0 * scale, y0 * scale, x1 * scale, y1 * scale);
+                    let ratio = (fg_luma.max(bg_luma) + 0.05) / (fg_luma.min(bg_luma) + 0.05);
+                    if ratio < 2.4 {
+                        flagged_layers.push(format!("contrast:{}", l.layer.id));
+                        issues.push(EvalIssue {
+                            code: "low_contrast".into(),
+                            severity: "warning".into(),
+                            message: format!(
+                                "text `{}` WCAG contrast {ratio:.2}:1 < 2.4:1 (fg_luma={fg_luma:.2}, bg_luma={bg_luma:.2})",
+                                l.layer.id
+                            ),
+                            layer_id: Some(l.layer.id.clone()),
+                            time_sec: Some(t),
+                        });
+                    }
+                }
 
                 // Also verify pill containment when a text sits centered on a compact rounded pill rect
                 for bg in &ev.layers {
@@ -499,6 +530,37 @@ fn apply_deterministic_fixes(scene: &mut Scene, issues: &[EvalIssue], fixes: &mu
                 layer.transform.y
             ));
         }
+        if issue.code == "low_contrast"
+            && let Some(ref lid) = issue.layer_id
+            && let Some(layer) = scene.layer_mut(lid)
+            && let LayerKind::Text { ref mut fill, .. } = layer.kind
+        {
+            let bg_bright = issue.message.contains("bg_luma=0.5")
+                || issue.message.contains("bg_luma=0.6")
+                || issue.message.contains("bg_luma=0.7")
+                || issue.message.contains("bg_luma=0.8")
+                || issue.message.contains("bg_luma=0.9")
+                || issue.message.contains("bg_luma=1.0");
+            if bg_bright {
+                *fill = Fill::solid(Rgba8::new(15, 23, 42, 255));
+                fixes.push(format!(
+                    "low_contrast: darkened `{lid}` to #0F172A for crisp WCAG contrast on light backdrop"
+                ));
+            } else {
+                *fill = Fill::solid(Rgba8::new(248, 250, 252, 255));
+                if layer.shadow.is_none() {
+                    layer.shadow = Some(kyne_core::Shadow {
+                        dx: 0.0,
+                        dy: 2.0,
+                        blur: 8.0,
+                        color: Rgba8::new(0, 0, 0, 220),
+                    });
+                }
+                fixes.push(format!(
+                    "low_contrast: brightened `{lid}` to #F8FAFC + contrast shadow for WCAG legibility"
+                ));
+            }
+        }
     }
 
     // 4. Fix silent audio
@@ -553,6 +615,41 @@ fn apply_deterministic_fixes(scene: &mut Scene, issues: &[EvalIssue], fixes: &mu
     }
 }
 
+fn sample_perimeter_luma(
+    fb: &crate::framebuffer::FrameBuffer,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+) -> f32 {
+    if fb.width == 0 || fb.height == 0 {
+        return 0.0;
+    }
+    let mw = (fb.width as i32) - 1;
+    let mh = (fb.height as i32) - 1;
+    let cx = 0.5 * (x0 + x1);
+    let cy = 0.5 * (y0 + y1);
+    let pad = 1.5f32;
+    let pts = [
+        (x0 - pad, y0 - pad),
+        (cx, y0 - pad),
+        (x1 + pad, y0 - pad),
+        (x0 - pad, cy),
+        (x1 + pad, cy),
+        (x0 - pad, y1 + pad),
+        (cx, y1 + pad),
+        (x1 + pad, y1 + pad),
+    ];
+    let mut samples = [0.0f32; 8];
+    for (idx, (px, py)) in pts.iter().enumerate() {
+        let ix = (px.round() as i32).clamp(0, mw) as usize;
+        let iy = (py.round() as i32).clamp(0, mh) as usize;
+        samples[idx] = fb.pixels[iy * fb.width as usize + ix].luma().clamp(0.0, 1.0);
+    }
+    samples.sort_by(|a, b| a.total_cmp(b));
+    0.5 * (samples[3] + samples[4])
+}
+
 fn scale_scene_for_probe(scene: &mut Scene, s: f32) {
     scene.camera.x *= s;
     scene.camera.y *= s;
@@ -567,15 +664,30 @@ fn scale_scene_for_probe(scene: &mut Scene, s: f32) {
             sh.blur *= s;
         }
         match &mut l.kind {
-            LayerKind::Rect { w, h, radius, .. } => {
+            LayerKind::Rect {
+                w,
+                h,
+                radius,
+                stroke,
+                ..
+            } => {
                 *w *= s;
                 *h *= s;
                 *radius *= s;
+                if let Some(st) = stroke {
+                    st.width = (st.width * s).max(0.5);
+                }
             }
-            LayerKind::Circle { radius, .. } => *radius *= s,
-            LayerKind::Line { x2, y2, .. } => {
+            LayerKind::Circle { radius, stroke, .. } => {
+                *radius *= s;
+                if let Some(st) = stroke {
+                    st.width = (st.width * s).max(0.5);
+                }
+            }
+            LayerKind::Line { x2, y2, stroke, .. } => {
                 *x2 *= s;
                 *y2 *= s;
+                stroke.width = (stroke.width * s).max(0.5);
             }
             LayerKind::Text {
                 size,
@@ -652,5 +764,29 @@ mod tests {
         assert!(after.metrics.audio_rms_dbfs > -50.0, "audio should be audible");
         assert!(after.metrics.av_drift_ms < 50.0, "av sync drift should be resolved");
         assert_eq!(fixed_scene.grade.tone_map, ToneMap::Aces);
+    }
+
+    #[test]
+    fn detects_and_autofixes_low_contrast_text() {
+        let dim = parse_scene(
+            r#"
+            canvas 640x360 @30 dur=1.0 bg=#0B1120
+            text unreadable "Low Contrast Text" x=320 y=180 size=42 weight=700 fill=#1E293B
+            audio bed synth=pad t=0 dur=1.0 vol=-12db
+            "#,
+        )
+        .unwrap();
+        let (before, _) = evaluate_and_autofix(&dim, false);
+        assert!(
+            before.issues.iter().any(|i| i.code == "low_contrast"),
+            "expected low_contrast issue: {:?}",
+            before.issues
+        );
+        let (after, _) = evaluate_and_autofix(&dim, true);
+        assert!(
+            after.issues.iter().all(|i| i.code != "low_contrast"),
+            "expected low_contrast resolved: {:?}",
+            after.issues
+        );
     }
 }
