@@ -572,3 +572,19 @@
 - **Verification**:
   - `kyne eval` (including WCAG 2.1 contrast) across **ALL 5 flagship showcases (`01`..`05`)**: **100% PASSED (`0` issues, `0.0 ms` A/V drift, `0` black frames, `0` text/pill clips)**.
 - **Next-Round Plan (`v3.0.0`)**: Ultimate Production Release Milestone (`38` local annotated tags!) — bump workspace to `3.0.0`, run complete clean dual-tier tests + clippy + `release-lite` builds, re-render final MP4/HEVC/GIF deliverables & verify containers via Apple `AVFoundation`/`ImageIO`, update bilingual [`README.md`](./README.md) and [`README_ZH.md`](./README_ZH.md) for `v3.0.0` showcasing ALL **5 commercial flagships**, pro codecs, WCAG+diff AI loop, and refreshed Apple M5 benchmarks, and run final local-only hygiene checks!
+
+---
+
+## `v3.0.0` — Flagship Open-Source Release (`38` Local Releases · 5 Commercial Showcases · Pro Codecs · `26.2×` GPU / `6.12×` CPU vs Remotion)
+- **Changes**:
+  - Bumped workspace across all 7 acyclic Rust 2024 crates to **`3.0.0`**.
+  - Updated launch-ready bilingual documentation ([`README.md`](./README.md) & [`README_ZH.md`](./README_ZH.md)) highlighting all **5 commercial 60fps showcases** (Apple/Linear Launch, 3-Chart Live Data Race, `bary` 2.39:1 3D Cinema, `9:16` Vertical FFT+Karaoke Short, and Stripe/Vercel Trim-Path Tech Architecture Film), native H.264/HEVC/GIF89a/PNG-sequence delivery, modular `include` + `--aspect` smart auto-reframing, WCAG 2.1 contrast autofix + RGB-SSIM `kyne diff`, and verified Apple M5 benchmarks.
+  - Executed final clean dual-tier build, test, clippy, container verification, and local-only hygiene checks.
+- **Final `v3.0.0` Hard-Threshold Scorecard (100% Passed)**:
+  - **`kyne-lite` binary size (`release-lite`)**: **`1.01 MiB` (`1,059,168 B`)** (`<= 1.5 MB` hard cap — **31% below limit**, zero GPU, zero Chromium/Node/Python/FFmpeg).
+  - **`kyne` GPU binary size (`release-lite`)**: **`2.41 MiB` (`2,528,064 B`)** (`<= 5.0 MB` hard cap — **52% below limit**, full `wgpu 30` Metal/Vulkan/DX12).
+  - **Same-machine A/B performance (Apple M5, 1080p60 180f)**: **`220.6 fps` (`0.816 s`, `224.5 MB` RSS, `121.6 ms` cold start)** — **`26.2×` faster**, **`11.9×` less RAM**, **`17.7×` faster cold start**, and **`379.5×` smaller** than **Remotion 4** (`8.4 fps`, `2,681 MB` RSS, `915 MiB`); **`1.01 MiB` pure-CPU `kyne-lite` hits `51.6 fps` (`6.12×` faster than Remotion 4!)**.
+  - **All 5 Flagship 360-Frame 60fps Showcases**: `105–192 fps` end-to-end H.264/HEVC+AAC (`137–208 fps` pure GPU), `0` `kyne eval` issues (including WCAG 2.1 contrast), `39.9–40.9 dB PSNR` (`0.97–0.993 RGB SSIM`) CPU-vs-GPU parity, and all 5 Contact Sheets visually audited via `read_file`.
+  - **AI-Native Closed Loop**: `< 1,000`-token `KYNE_SPEC` (tested), Slim 5-tool MCP stdio JSON-RPC server `< 1,000`-token schema (tested + stdio fuzzed), deterministic 6-axis `eval --autofix` (tested), and RGB-SSIM `kyne diff` (tested).
+  - **Tests & Lints**: `RUSTFLAGS="-D warnings" cargo test --workspace` (**39/39 passed**), `cargo test -p kyne-cli --no-default-features` (**12/12 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - **Strict Local-Only & Isolation Compliance**: **`38`** clean local annotated tags (`v0.1.0` through `v3.0.0`), zero git remotes, zero pushes, zero modifications to `/Users/shuai/Desktop/FE/WorkSpace/bary`.

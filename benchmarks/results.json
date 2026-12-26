@@ -6,18 +6,18 @@
     "scene": "1920x1080 @ 60fps, 3.0s (180 frames), H.264 MP4 + AAC audio"
   },
   "footprints_mb": {
-    "kyne_gpu": 2.331,
-    "kyne_lite": 0.946,
+    "kyne_gpu": 2.411,
+    "kyne_lite": 1.01,
     "ffmpeg_static": 49.66,
     "moviepy_venv": 112.65,
     "remotion_stack": 915.05
   },
   "cold_starts_ms": {
-    "kyne_gpu": 133.5,
-    "kyne_lite": 228.0,
-    "ffmpeg_hw": 27.5,
-    "moviepy": 129.5,
-    "remotion": 1796.1
+    "kyne_gpu": 121.6,
+    "kyne_lite": 161.5,
+    "ffmpeg_hw": 26.8,
+    "moviepy": 584.3,
+    "remotion": 2149.3
   },
   "results": [
     {
@@ -25,50 +25,50 @@
       "label": "Kyne (Metal GPU + VideoToolbox)",
       "wall_s": 0.816,
       "all_wall_s": [
-        0.814,
         0.816,
-        0.82
+        0.816,
+        0.818
       ],
       "fps": 220.6,
-      "peak_rss_mb": 222.7,
-      "rusage_mb": 221.8,
-      "tree_rss_mb": 222.7,
-      "cold_start_ms": 133.5,
-      "footprint_mb": 2.331,
-      "mp4_kb": 1410.2,
+      "peak_rss_mb": 224.5,
+      "rusage_mb": 223.9,
+      "tree_rss_mb": 224.5,
+      "cold_start_ms": 121.6,
+      "footprint_mb": 2.411,
+      "mp4_kb": 1410.3,
       "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_kyne_gpu.mp4"
     },
     {
       "key": "kyne_lite",
       "label": "Kyne Lite (Pure CPU + VideoToolbox)",
-      "wall_s": 6.577,
+      "wall_s": 3.487,
       "all_wall_s": [
-        6.255,
-        6.577
+        3.414,
+        3.487
       ],
-      "fps": 27.4,
-      "peak_rss_mb": 611.2,
-      "rusage_mb": 610.0,
-      "tree_rss_mb": 611.2,
-      "cold_start_ms": 228.0,
-      "footprint_mb": 0.946,
-      "mp4_kb": 940.7,
+      "fps": 51.6,
+      "peak_rss_mb": 575.1,
+      "rusage_mb": 575.1,
+      "tree_rss_mb": 573.1,
+      "cold_start_ms": 161.5,
+      "footprint_mb": 1.01,
+      "mp4_kb": 943.8,
       "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_kyne_lite.mp4"
     },
     {
       "key": "ffmpeg_hw",
       "label": "FFmpeg filter_complex (VideoToolbox HW)",
-      "wall_s": 0.829,
+      "wall_s": 0.831,
       "all_wall_s": [
-        0.824,
-        0.829,
-        0.832
+        0.825,
+        0.831,
+        0.833
       ],
-      "fps": 217.1,
-      "peak_rss_mb": 115.6,
-      "rusage_mb": 92.5,
-      "tree_rss_mb": 115.6,
-      "cold_start_ms": 27.5,
+      "fps": 216.6,
+      "peak_rss_mb": 113.1,
+      "rusage_mb": 89.8,
+      "tree_rss_mb": 113.1,
+      "cold_start_ms": 26.8,
       "footprint_mb": 49.66,
       "mp4_kb": 410.8,
       "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_ffmpeg_hw.mp4"
@@ -76,17 +76,17 @@
     {
       "key": "ffmpeg_x264",
       "label": "FFmpeg filter_complex (libx264 fast)",
-      "wall_s": 0.772,
+      "wall_s": 0.599,
       "all_wall_s": [
-        0.772,
-        0.772,
-        0.778
+        0.574,
+        0.599,
+        0.619
       ],
-      "fps": 233.2,
-      "peak_rss_mb": 612.7,
-      "rusage_mb": 589.7,
-      "tree_rss_mb": 612.7,
-      "cold_start_ms": 27.5,
+      "fps": 300.5,
+      "peak_rss_mb": 611.9,
+      "rusage_mb": 589.5,
+      "tree_rss_mb": 611.9,
+      "cold_start_ms": 26.8,
       "footprint_mb": 49.66,
       "mp4_kb": 110.8,
       "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_ffmpeg_x264.mp4"
@@ -94,17 +94,17 @@
     {
       "key": "moviepy",
       "label": "MoviePy 2.1 (Python + Pillow + FFmpeg)",
-      "wall_s": 2.162,
+      "wall_s": 2.034,
       "all_wall_s": [
-        2.147,
-        2.162,
-        2.17
+        1.851,
+        2.034,
+        2.061
       ],
-      "fps": 83.3,
-      "peak_rss_mb": 900.9,
-      "rusage_mb": 699.7,
-      "tree_rss_mb": 900.9,
-      "cold_start_ms": 129.5,
+      "fps": 88.5,
+      "peak_rss_mb": 876.3,
+      "rusage_mb": 675.7,
+      "tree_rss_mb": 876.3,
+      "cold_start_ms": 584.3,
       "footprint_mb": 112.65,
       "mp4_kb": 218.5,
       "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_moviepy.mp4"
@@ -112,18 +112,18 @@
     {
       "key": "remotion",
       "label": "Remotion 4 (Node + React + Chromium)",
-      "wall_s": 18.974,
+      "wall_s": 21.35,
       "all_wall_s": [
-        18.763,
-        18.974
+        20.278,
+        21.35
       ],
-      "fps": 9.5,
-      "peak_rss_mb": 2614.4,
-      "rusage_mb": 768.0,
-      "tree_rss_mb": 2614.4,
-      "cold_start_ms": 1796.1,
+      "fps": 8.4,
+      "peak_rss_mb": 2680.9,
+      "rusage_mb": 768.3,
+      "tree_rss_mb": 2680.9,
+      "cold_start_ms": 2149.3,
       "footprint_mb": 915.05,
-      "mp4_kb": 824.1,
+      "mp4_kb": 826.5,
       "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_remotion.mp4"
     }
   ]
