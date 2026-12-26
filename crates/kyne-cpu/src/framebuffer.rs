@@ -29,16 +29,68 @@ impl FrameBuffer {
         let h = self.height as usize;
         let inv_w = 1.0 / (w.max(1) as f32);
         let inv_h = 1.0 / (h.max(1) as f32);
-        if let Fill::Solid { color } = fill {
-            self.clear(color.to_linear());
-            return;
-        }
-        for y in 0..h {
-            let v = (y as f32 + 0.5) * inv_h;
-            let row = &mut self.pixels[y * w..(y + 1) * w];
-            for (x, px) in row.iter_mut().enumerate() {
-                let u = (x as f32 + 0.5) * inv_w;
-                *px = fill.sample_uv(u, v);
+        match fill {
+            Fill::Solid { color } => {
+                self.clear(color.to_linear());
+            }
+            Fill::LinearGradient { angle_deg, stops } if stops.len() == 2 => {
+                let rad = angle_deg.to_radians();
+                let dx = rad.cos();
+                let dy = rad.sin();
+                let c0 = stops[0].color.to_linear_straight();
+                let c1 = stops[1].color.to_linear_straight();
+                let s0 = stops[0].offset;
+                let inv_span = 1.0 / (stops[1].offset - s0).max(1e-6);
+                for y in 0..h {
+                    let v = (y as f32 + 0.5) * inv_h;
+                    let base = (v - 0.5) * dy + 0.5;
+                    let row = &mut self.pixels[y * w..(y + 1) * w];
+                    for (x, px) in row.iter_mut().enumerate() {
+                        let u = (x as f32 + 0.5) * inv_w;
+                        let t = (((u - 0.5) * dx + base - s0) * inv_span).clamp(0.0, 1.0);
+                        let inv = 1.0 - t;
+                        let a = (c0[3] * inv + c1[3] * t).clamp(0.0, 1.0);
+                        *px = LinearRgba::new(
+                            (c0[0] * inv + c1[0] * t) * a,
+                            (c0[1] * inv + c1[1] * t) * a,
+                            (c0[2] * inv + c1[2] * t) * a,
+                            a,
+                        );
+                    }
+                }
+            }
+            Fill::RadialGradient { stops } if stops.len() == 2 => {
+                let c0 = stops[0].color.to_linear_straight();
+                let c1 = stops[1].color.to_linear_straight();
+                let s0 = stops[0].offset;
+                let inv_span = 1.0 / (stops[1].offset - s0).max(1e-6);
+                for y in 0..h {
+                    let dy = ((y as f32 + 0.5) * inv_h - 0.5) * 2.0;
+                    let dy2 = dy * dy;
+                    let row = &mut self.pixels[y * w..(y + 1) * w];
+                    for (x, px) in row.iter_mut().enumerate() {
+                        let dx = ((x as f32 + 0.5) * inv_w - 0.5) * 2.0;
+                        let t = (((dx * dx + dy2).sqrt() - s0) * inv_span).clamp(0.0, 1.0);
+                        let inv = 1.0 - t;
+                        let a = (c0[3] * inv + c1[3] * t).clamp(0.0, 1.0);
+                        *px = LinearRgba::new(
+                            (c0[0] * inv + c1[0] * t) * a,
+                            (c0[1] * inv + c1[1] * t) * a,
+                            (c0[2] * inv + c1[2] * t) * a,
+                            a,
+                        );
+                    }
+                }
+            }
+            _ => {
+                for y in 0..h {
+                    let v = (y as f32 + 0.5) * inv_h;
+                    let row = &mut self.pixels[y * w..(y + 1) * w];
+                    for (x, px) in row.iter_mut().enumerate() {
+                        let u = (x as f32 + 0.5) * inv_w;
+                        *px = fill.sample_uv(u, v);
+                    }
+                }
             }
         }
     }
@@ -57,6 +109,9 @@ impl FrameBuffer {
     pub fn to_rgba8_bytes(&self) -> Vec<u8> {
         let mut out = vec![0u8; self.pixels.len() * 4];
         for (px, chunk) in self.pixels.iter().zip(out.as_chunks_mut::<4>().0) {
+            if px.a <= 1e-6 {
+                continue;
+            }
             let c = px.to_srgb_u8();
             chunk[0] = c.r;
             chunk[1] = c.g;

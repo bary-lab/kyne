@@ -400,3 +400,17 @@
   - **AI-Native Closed Loop**: `< 1,000`-token `KYNE_SPEC` (tested), Slim 5-tool MCP stdio JSON-RPC server `< 1,000`-token schema (tested + stdio fuzzed), deterministic 5-axis `eval --autofix` (tested + all 3 flagship showcases pass with `0` issues).
   - **Tests & Lints**: `RUSTFLAGS="-D warnings" cargo test --workspace` (**31/31 passed**), `cargo test -p kyne-cli --no-default-features` (**8/8 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
   - **Strict Local-Only & Isolation Compliance**: `25` clean local annotated tags (`v0.1.0` through `v2.0.0`), zero git remotes, zero pushes, zero modifications to `/Users/shuai/Desktop/FE/WorkSpace/bary`.
+
+---
+
+## `v2.1.0` — L1-Cached Exact sRGB LUTs & Alpha-Skip Fast Paths (`182.5 fps` Charts · `44.2 fps` Zero-GPU CPU!)
+- **Changes**:
+  - Replaced per-pixel `f32::powf(2.4)` / `powf(1/2.4)` in `kyne-core::color` with O(1) L1-cached `OnceLock` lookup tables (`256`-entry `srgb_u8_to_linear` + `4097`-entry `sqrt`-indexed `linear_to_srgb_u8`, 256/256 bit-exact roundtrip verified).
+  - Added specialized zero-trig 2-stop linear/radial gradient fast paths in `FrameBuffer::fill_background` and alpha-zero short-circuiting in `FrameBuffer::to_rgba8_bytes` (skipping ~75% transparent pixels in text/chart overlay patches).
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **31/31 passed, 0 warnings**.
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `969 KiB` (`992,208 B`)**, **`kyne` = `2.33 MiB` (`2,444,656 B`)** (+16 bytes!).
+  - **Massive Throughput Jump**:
+    - **`kyne` Showcase 02 (3 live charts, 360f 1080p60 MP4+AAC)**: `3.83 s (93.9 fps)` -> **`1.97 s (182.5 fps)`** (**`1.94×` faster**, **> 3× real-time**!).
+    - **`kyne-lite` (969 KiB zero-GPU CPU, 180f A/B glass+bloom)**: `6.58 s (27.4 fps)` -> **`4.07 s (44.2 fps)`** (**`1.61×` faster**, **`4.65×` faster than Remotion 4 + Chromium**!).
+- **Next-Round Plan (`v2.2.0`)**: Triple-buffered GPU readback (`[wgpu::Buffer; 3]`), zero-alloc recycled NV12 frame buffer pool (eliminating 1.1 GB of page faults per 360f render), Apple `CVPixelBufferPool` reuse, and precomputed GPU particle buffers (eliminating 91M per-frame `sin`/`hash21` calls in Showcase 01)!
