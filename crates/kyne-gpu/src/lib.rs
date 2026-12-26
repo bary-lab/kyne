@@ -271,25 +271,31 @@ impl GpuRenderer {
             }
         }
 
-        // GPU Anamorphic HDR Bloom
+        // Quarter-Resolution GPU Anamorphic HDR Bloom (64x faster than full-res + creamier wide halation!)
+        let qw = self.width.div_ceil(4).max(1);
+        let qh = self.height.div_ceil(4).max(1);
         if eval_center.grade.bloom_intensity > 1e-4 {
-            let mut ext = self.base_uniform(9);
+            let mut ext = self.base_uniform(23);
             ext.geom1[2] = eval_center.grade.bloom_threshold;
+            ext.extra = [qw as f32, qh as f32, 0.0, 0.0];
             passes.push(ext);
 
-            for radius in [14.0f32, 28.0f32] {
-                let mut bh = self.base_uniform(14);
+            for radius in [5.0f32, 11.0f32] {
+                let mut bh = self.base_uniform(24);
                 bh.geom1[0] = radius;
                 bh.geom1[1] = eval_center.grade.bloom_anamorphic.max(0.5);
+                bh.extra = [qw as f32, qh as f32, 0.0, 0.0];
                 passes.push(bh);
 
-                let mut bv = self.base_uniform(15);
+                let mut bv = self.base_uniform(25);
                 bv.geom1[0] = radius;
+                bv.extra = [qw as f32, qh as f32, 0.0, 0.0];
                 passes.push(bv);
             }
 
             let mut comb = self.base_uniform(10);
             comb.geom1[3] = eval_center.grade.bloom_intensity;
+            comb.extra = [qw as f32, qh as f32, 0.0, 0.0];
             passes.push(comb);
         }
 
@@ -334,8 +340,10 @@ impl GpuRenderer {
         self.queue.write_buffer(&self.uniform_ring, 0, &ring_bytes);
 
         // Execute EVERY pass + readback copy inside ONE SINGLE CommandEncoder!
-        let wg_x = self.width.div_ceil(16);
-        let wg_y = self.height.div_ceil(16);
+        let full_wg_x = self.width.div_ceil(16);
+        let full_wg_y = self.height.div_ceil(16);
+        let q_wg_x = qw.div_ceil(16);
+        let q_wg_y = qh.div_ceil(16);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -347,10 +355,14 @@ impl GpuRenderer {
                 timestamp_writes: None,
             });
             cpass.set_pipeline(&self.pipeline);
-            for i in 0..pass_count {
+            for (i, u) in passes.iter().take(pass_count).enumerate() {
                 let dyn_offset = (i as u32) * (UNIFORM_SLOT_BYTES as u32);
                 cpass.set_bind_group(0, &self.bind_group, &[dyn_offset]);
-                cpass.dispatch_workgroups(wg_x, wg_y, 1);
+                if (22..=25).contains(&u.mode) {
+                    cpass.dispatch_workgroups(q_wg_x, q_wg_y, 1);
+                } else {
+                    cpass.dispatch_workgroups(full_wg_x, full_wg_y, 1);
+                }
             }
         }
 
@@ -446,16 +458,26 @@ impl GpuRenderer {
                 let px_scale = xform.approx_scale();
 
                 if layer.backdrop_blur > 0.5 {
-                    passes.push(self.base_uniform(18));
-                    let mut bh = self.base_uniform(19);
-                    bh.geom1[0] = layer.backdrop_blur;
+                    // Quarter-res frosted glass backdrop blur (64x faster + silkier VisionOS frost!)
+                    let qw = self.width.div_ceil(4).max(1) as f32;
+                    let qh = self.height.div_ceil(4).max(1) as f32;
+                    let qr = (layer.backdrop_blur * 0.30).clamp(1.5, 16.0);
+                    let mut ds = self.base_uniform(22);
+                    ds.extra = [qw, qh, 0.0, 0.0];
+                    passes.push(ds);
+                    let mut bh = self.base_uniform(24);
+                    bh.geom1[0] = qr;
+                    bh.geom1[1] = 1.0;
+                    bh.extra = [qw, qh, 1.0, 0.0]; // fb_c -> fb_b
                     passes.push(bh);
-                    let mut bv = self.base_uniform(20);
-                    bv.geom1[0] = layer.backdrop_blur;
+                    let mut bv = self.base_uniform(25);
+                    bv.geom1[0] = qr;
+                    bv.extra = [qw, qh, 1.0, 0.0]; // fb_b -> fb_c
                     passes.push(bv);
                     let mut mix_u = self.base_uniform(21);
                     pack_inv(&inv, px_scale, opacity, &mut mix_u);
                     mix_u.geom0 = [hw, hh, r, 0.0];
+                    mix_u.extra = [qw, qh, 0.0, 0.0];
                     passes.push(mix_u);
                 }
 

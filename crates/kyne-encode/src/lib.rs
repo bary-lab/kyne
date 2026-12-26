@@ -71,6 +71,22 @@ impl Mp4StreamEncoder {
         Ok(Self::Ffmpeg { inner })
     }
 
+    pub fn push_rgba8_frame(&mut self, rgba8: &[u8]) -> Result<(), String> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::AppleHw { video, .. } => video.push_rgba8_frame(rgba8),
+            Self::Ffmpeg { inner } => {
+                let mut rgb = Vec::with_capacity((rgba8.len() / 4) * 3);
+                for px in rgba8.as_chunks::<4>().0 {
+                    rgb.push(px[0]);
+                    rgb.push(px[1]);
+                    rgb.push(px[2]);
+                }
+                inner.push_rgb24_frame(&rgb)
+            }
+        }
+    }
+
     pub fn push_rgb24_frame(&mut self, rgb24: &[u8]) -> Result<(), String> {
         match self {
             #[cfg(target_os = "macos")]

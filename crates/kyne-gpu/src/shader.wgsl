@@ -197,8 +197,133 @@ fn agx_tonemap(col_in: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(srgb_to_lin(out_srgb.r), srgb_to_lin(out_srgb.g), srgb_to_lin(out_srgb.b));
 }
 
+fn sample_q_b(uv: vec2<f32>, qw: u32, qh: u32) -> vec4<f32> {
+    let fx = clamp(uv.x * f32(qw) - 0.5, 0.0, f32(qw - 1u));
+    let fy = clamp(uv.y * f32(qh) - 0.5, 0.0, f32(qh - 1u));
+    let x0 = u32(floor(fx));
+    let y0 = u32(floor(fy));
+    let x1 = min(x0 + 1u, qw - 1u);
+    let y1 = min(y0 + 1u, qh - 1u);
+    let tx = fx - f32(x0);
+    let ty = fy - f32(y0);
+    let c00 = fb_b[y0 * qw + x0];
+    let c10 = fb_b[y0 * qw + x1];
+    let c01 = fb_b[y1 * qw + x0];
+    let c11 = fb_b[y1 * qw + x1];
+    return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+}
+
+fn sample_q_c(uv: vec2<f32>, qw: u32, qh: u32) -> vec4<f32> {
+    let fx = clamp(uv.x * f32(qw) - 0.5, 0.0, f32(qw - 1u));
+    let fy = clamp(uv.y * f32(qh) - 0.5, 0.0, f32(qh - 1u));
+    let x0 = u32(floor(fx));
+    let y0 = u32(floor(fy));
+    let x1 = min(x0 + 1u, qw - 1u);
+    let y1 = min(y0 + 1u, qh - 1u);
+    let tx = fx - f32(x0);
+    let ty = fy - f32(y0);
+    let c00 = fb_c[y0 * qw + x0];
+    let c10 = fb_c[y0 * qw + x1];
+    let c01 = fb_c[y1 * qw + x0];
+    let c11 = fb_c[y1 * qw + x1];
+    return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+}
+
 @compute @workgroup_size(16, 16, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    // Quarter-resolution fast passes (modes 22..25) run on qw x qh grid (16x fewer threads!)
+    if (u.mode >= 22u && u.mode <= 25u) {
+        let qw = u32(u.extra.x);
+        let qh = u32(u.extra.y);
+        if (gid.x >= qw || gid.y >= qh) {
+            return;
+        }
+        let qidx = gid.y * qw + gid.x;
+        if (u.mode == 22u) {
+            // 4x4 box downsample fb_a -> fb_c[qidx] (for creamy frosted glass backdrop blur)
+            var sum = vec4<f32>(0.0);
+            let bx = gid.x * 4u;
+            let by = gid.y * 4u;
+            for (var dy = 0u; dy < 4u; dy = dy + 1u) {
+                let sy = min(by + dy, u.height - 1u);
+                for (var dx = 0u; dx < 4u; dx = dx + 1u) {
+                    let sx = min(bx + dx, u.width - 1u);
+                    sum += fb_a[sy * u.width + sx];
+                }
+            }
+            fb_c[qidx] = sum * 0.0625;
+            return;
+        }
+        if (u.mode == 23u) {
+            // 4x4 box downsample + soft-knee bright-pass bloom extract fb_a -> fb_b[qidx]
+            let thresh = u.geom1.z;
+            let knee = max(thresh * 0.5, 1e-4);
+            var sum = vec3<f32>(0.0);
+            let bx = gid.x * 4u;
+            let by = gid.y * 4u;
+            for (var dy = 0u; dy < 4u; dy = dy + 1u) {
+                let sy = min(by + dy, u.height - 1u);
+                for (var dx = 0u; dx < 4u; dx = dx + 1u) {
+                    let sx = min(bx + dx, u.width - 1u);
+                    let c = fb_a[sy * u.width + sx].rgb;
+                    let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+                    let soft = clamp(luma - thresh + knee, 0.0, 2.0 * knee);
+                    let soft_c = (soft * soft) / (4.0 * knee);
+                    let contrib = max(luma - thresh, soft_c) / max(luma, 1e-5);
+                    sum += c * max(contrib, 0.0);
+                }
+            }
+            fb_b[qidx] = vec4<f32>(sum * 0.0625, 1.0);
+            return;
+        }
+        if (u.mode == 24u) {
+            // Quarter-res Gaussian H: if extra.z < 0.5: fb_b -> fb_c, else fb_c -> fb_b
+            let radius = i32(clamp(u.geom1.x * u.geom1.y, 1.0, 24.0));
+            let sigma = max(f32(radius) * 0.48, 0.6);
+            let inv_2s2 = 0.5 / (sigma * sigma);
+            var acc = vec4<f32>(0.0);
+            var wsum = 0.0;
+            let from_c = u.extra.z > 0.5;
+            for (var dx = -radius; dx <= radius; dx = dx + 1) {
+                let sx = clamp(i32(gid.x) + dx, 0, i32(qw) - 1);
+                let w = exp(-f32(dx * dx) * inv_2s2);
+                let val = select(fb_b[gid.y * qw + u32(sx)], fb_c[gid.y * qw + u32(sx)], from_c);
+                acc += val * w;
+                wsum += w;
+            }
+            let res = acc / max(wsum, 1e-5);
+            if (from_c) {
+                fb_b[qidx] = res;
+            } else {
+                fb_c[qidx] = res;
+            }
+            return;
+        }
+        if (u.mode == 25u) {
+            // Quarter-res Gaussian V: if extra.z < 0.5: fb_c -> fb_b, else fb_b -> fb_c
+            let radius = i32(clamp(u.geom1.x, 1.0, 24.0));
+            let sigma = max(f32(radius) * 0.48, 0.6);
+            let inv_2s2 = 0.5 / (sigma * sigma);
+            var acc = vec4<f32>(0.0);
+            var wsum = 0.0;
+            let to_c = u.extra.z > 0.5;
+            for (var dy = -radius; dy <= radius; dy = dy + 1) {
+                let sy = clamp(i32(gid.y) + dy, 0, i32(qh) - 1);
+                let w = exp(-f32(dy * dy) * inv_2s2);
+                let val = select(fb_c[u32(sy) * qw + gid.x], fb_b[u32(sy) * qw + gid.x], to_c);
+                acc += val * w;
+                wsum += w;
+            }
+            let res = acc / max(wsum, 1e-5);
+            if (to_c) {
+                fb_c[qidx] = res;
+            } else {
+                fb_b[qidx] = res;
+            }
+            return;
+        }
+    }
+
     if (gid.x >= u.width || gid.y >= u.height) {
         return;
     }
@@ -422,10 +547,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     if (u.mode == 10u) {
-        // Bloom Additive Combine: fb_a += fb_b * intensity
+        // Quarter-res bilinear upsampled Bloom Additive Combine: fb_a += sample_q_b(uv) * intensity
         let intensity = u.geom1.w;
+        let qw = max(u32(u.extra.x), 1u);
+        let qh = max(u32(u.extra.y), 1u);
         let base = fb_a[idx];
-        let glow = fb_b[idx];
+        let glow = sample_q_b(uv, qw, qh);
         fb_a[idx] = vec4<f32>(base.rgb + glow.rgb * intensity, base.a);
         return;
     }
@@ -672,17 +799,20 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     if (u.mode == 21u) {
-        // Backdrop Blur Blend using fb_c (blurred result) into fb_a inside SDF rect
+        // Quarter-res bilinear upsampled Backdrop Blur Blend into fb_a inside SDF rect
         let hw = u.geom0.x;
         let hh = u.geom0.y;
         let r = u.geom0.z;
         let px_scale = u.inv1.z;
         let opacity = u.inv1.w;
+        let qw = max(u32(u.extra.x), 1u);
+        let qh = max(u32(u.extra.y), 1u);
         let lp = inv_xform(px);
         let d = sd_rounded_box(lp, vec2<f32>(hw, hh), r) * px_scale;
         let cov = clamp(0.5 - d, 0.0, 1.0) * opacity;
         if (cov > 1e-3) {
-            fb_a[idx] = mix(fb_a[idx], fb_c[idx], cov);
+            let blurred = sample_q_c(uv, qw, qh);
+            fb_a[idx] = mix(fb_a[idx], blurred, cov);
         }
         return;
     }

@@ -351,6 +351,9 @@ pub struct VideoToolboxH264Encoder {
     frame_index: i64,
 }
 
+// Exclusive single-thread ownership when moved onto the pipelined encoder worker thread.
+unsafe impl Send for VideoToolboxH264Encoder {}
+
 pub struct EncodedH264Stream {
     pub sps: Vec<u8>,
     pub pps: Vec<u8>,
@@ -463,6 +466,78 @@ impl VideoToolboxH264Encoder {
         })
     }
 
+    /// Encode one sRGB RGBA8 frame directly via hardware VideoToolbox (zero RGB24 copy!).
+    pub fn push_rgba8_frame(&mut self, rgba8: &[u8]) -> Result<(), String> {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        if rgba8.len() < w * h * 4 {
+            return Err("RGBA8 buffer smaller than frame dimensions".into());
+        }
+
+        let mut pb: CVPixelBufferRef = ptr::null_mut();
+        unsafe {
+            let st = CVPixelBufferCreate(
+                ptr::null(),
+                w,
+                h,
+                K_CV_PIXEL_FORMAT_420V,
+                ptr::null(),
+                &mut pb,
+            );
+            if st != 0 || pb.is_null() {
+                return Err(format!("CVPixelBufferCreate failed ({st})"));
+            }
+            CVBufferSetAttachment(
+                pb,
+                kCVImageBufferColorPrimariesKey,
+                kCVImageBufferColorPrimaries_ITU_R_709_2 as CFTypeRef,
+                1,
+            );
+            CVBufferSetAttachment(
+                pb,
+                kCVImageBufferTransferFunctionKey,
+                kCVImageBufferTransferFunction_ITU_R_709_2 as CFTypeRef,
+                1,
+            );
+            CVBufferSetAttachment(
+                pb,
+                kCVImageBufferYCbCrMatrixKey,
+                kCVImageBufferYCbCrMatrix_ITU_R_709_2 as CFTypeRef,
+                1,
+            );
+
+            CVPixelBufferLockBaseAddress(pb, 0);
+            let y_base = CVPixelBufferGetBaseAddressOfPlane(pb, 0);
+            let y_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
+            let uv_base = CVPixelBufferGetBaseAddressOfPlane(pb, 1);
+            let uv_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
+
+            if !y_base.is_null() && !uv_base.is_null() {
+                rgba8_to_nv12_bt709(rgba8, w, h, y_base, y_stride, uv_base, uv_stride);
+            }
+            CVPixelBufferUnlockBaseAddress(pb, 0);
+
+            let pts = CMTime::make(self.frame_index * 1000, (self.fps * 1000) as i32);
+            let dur = CMTime::make(1000, (self.fps * 1000) as i32);
+            let mut flags_out: u32 = 0;
+            let enc = VTCompressionSessionEncodeFrame(
+                self.session,
+                pb,
+                pts,
+                dur,
+                ptr::null(),
+                ptr::null_mut(),
+                &mut flags_out,
+            );
+            CVPixelBufferRelease(pb);
+            if enc != 0 {
+                return Err(format!("VTCompressionSessionEncodeFrame failed ({enc})"));
+            }
+        }
+        self.frame_index += 1;
+        Ok(())
+    }
+
     /// Encode one sRGB RGB24 frame via hardware VideoToolbox using exact Rec.709 NV12 conversion.
     pub fn push_rgb24_frame(&mut self, rgb24: &[u8]) -> Result<(), String> {
         let w = self.width as usize;
@@ -564,6 +639,56 @@ impl Drop for VideoToolboxH264Encoder {
                 CFRelease(self.session as CFTypeRef);
             }
             self.session = ptr::null_mut();
+        }
+    }
+}
+
+/// Exact integer BT.709 video-range RGBA8 -> NV12 (4:2:0 semi-planar) conversion (fast 4-byte aligned!).
+unsafe fn rgba8_to_nv12_bt709(
+    rgba: &[u8],
+    w: usize,
+    h: usize,
+    y_base: *mut u8,
+    y_stride: usize,
+    uv_base: *mut u8,
+    uv_stride: usize,
+) {
+    for row in 0..h {
+        let src_row = &rgba[row * w * 4..(row + 1) * w * 4];
+        let y_dst = unsafe { std::slice::from_raw_parts_mut(y_base.add(row * y_stride), w) };
+        for (x, px) in src_row.as_chunks::<4>().0.iter().enumerate() {
+            let r = px[0] as i32;
+            let g = px[1] as i32;
+            let b = px[2] as i32;
+            y_dst[x] = (16 + ((47 * r + 157 * g + 16 * b + 128) >> 8)).clamp(16, 235) as u8;
+        }
+    }
+    let half_h = h / 2;
+    let half_w = w / 2;
+    for cy in 0..half_h {
+        let r0 = &rgba[(cy * 2) * w * 4..(cy * 2 + 1) * w * 4];
+        let r1 = &rgba[(cy * 2 + 1) * w * 4..(cy * 2 + 2) * w * 4];
+        let uv_dst =
+            unsafe { std::slice::from_raw_parts_mut(uv_base.add(cy * uv_stride), half_w * 2) };
+        for cx in 0..half_w {
+            let o0 = cx * 8;
+            let r = (r0[o0] as i32 + r0[o0 + 4] as i32 + r1[o0] as i32 + r1[o0 + 4] as i32 + 2) >> 2;
+            let g = (r0[o0 + 1] as i32
+                + r0[o0 + 5] as i32
+                + r1[o0 + 1] as i32
+                + r1[o0 + 5] as i32
+                + 2)
+                >> 2;
+            let b = (r0[o0 + 2] as i32
+                + r0[o0 + 6] as i32
+                + r1[o0 + 2] as i32
+                + r1[o0 + 6] as i32
+                + 2)
+                >> 2;
+            let cb = 128 + ((-26 * r - 87 * g + 112 * b + 128) >> 8);
+            let cr = 128 + ((112 * r - 102 * g - 10 * b + 128) >> 8);
+            uv_dst[cx * 2] = cb.clamp(16, 240) as u8;
+            uv_dst[cx * 2 + 1] = cr.clamp(16, 240) as u8;
         }
     }
 }

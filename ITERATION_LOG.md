@@ -239,3 +239,22 @@
   - `kyne eval examples/showcase_03_bary_cinema.kyne`: **PASSED (0 issues, 0.0 ms A/V drift)**.
   - Visual Inspection (`docs/assets/v14_showcase_03_sheet.png`): luxury watch commercial grade across all 6 frames — crisp opening title slate, glowing rose-gold 2.4× anamorphic bloom, sharp bilingual cinema subtitles, dramatic obsidian & gold finale.
 - **Next-Round Plan (`v1.5.0`)**: Major GPU & pipeline performance engineering — quarter-resolution bloom & frosted glass backdrop blur (64× fewer blur ALU ops), direct `RGBA8 -> NV12` hardware encoding, and pipelined GPU-render + background VideoToolbox encoder thread to smash 1080p60 throughput!
+
+---
+
+## `v1.5.0` — Quarter-Res GPU Bloom & Glass Blur + Async Pipelined Hardware Encoding
+- **Changes**:
+  - Replaced full-res 1920×1080 GPU bloom & frosted glass backdrop blur with **quarter-resolution (`480×270`) box-downsample + separable Gaussian + bilinear upsample** shaders (`modes 22–25`, **64× fewer blur ALU ops** and creamier optical glow).
+  - Added direct zero-copy `RGBA8 -> NV12 BT.709` conversion in `kyne-encode::apple_hw` (eliminating intermediate 6 MB RGB24 frame buffers).
+  - Pipelined Metal GPU rendering and VideoToolbox H.264 encoding concurrently across a bounded `sync_channel(4)` background encoder worker thread.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy`: **23/23 passed, 0 warnings**.
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `952 KiB` (`975,216 B`)**, **`kyne` = `2.30 MiB` (`2,411,136 B`)**.
+  - **Massive Speedup Verified**:
+    - Showcase 01 Contact Sheet (6 frames w/ 5 glass cards): **`9,738 ms -> 261.5 ms` (`37.2×` faster!)**.
+    - Full 360-frame 1080p60 Showcase 01 MP4: **`5.27 s` (`68.3 fps` — faster than real-time 60fps!)**.
+    - Full 360-frame 1080p60 Showcase 02 MP4: **`11.48 s` (`31.3 fps`)**.
+    - Full 360-frame 1080p60 Showcase 03 MP4 (`bary` 3D): `71.29 s` (`5.1 fps`) — identified CPU sequence resampling bottleneck!
+  - Visual Inspection (`docs/assets/v15_showcase_01_sheet.png`): quarter-res VisionOS glass frost and bloom look even smoother and creamier than full-res.
+- **Next-Round Weaknesses to Eliminate (`v1.6.0`)**:
+  - Showcase 03 (`LayerKind::Sequence`) fell back to single-threaded CPU bilinear upscaling (`5.1 fps`). Move `Image` and `Sequence` bilinear affine compositing + sub-frame blending **100% onto Metal GPU (`mode == 26u`)** to unlock a `15×–25×` speedup on 3D cinema compositing!

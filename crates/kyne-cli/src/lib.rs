@@ -176,11 +176,24 @@ pub fn render_scene_to_path(
             && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
         {
             let adapter = gpu.adapter_name().to_string();
+            // Pipeline Metal GPU rendering & VideoToolbox HW encoding concurrently!
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+            let enc_handle = std::thread::spawn(move || -> Result<(), String> {
+                while let Ok(rgba) = rx.recv() {
+                    enc.push_rgba8_frame(&rgba)?;
+                }
+                enc.finish()
+            });
             for fi in 0..total {
-                let rgb = gpu.render_frame_rgb24(scene, fi)?;
-                enc.push_rgb24_frame(&rgb)?;
+                let rgba = gpu.render_frame_rgba8(scene, fi)?;
+                if tx.send(rgba).is_err() {
+                    break;
+                }
             }
-            enc.finish()?;
+            drop(tx);
+            enc_handle
+                .join()
+                .map_err(|_| "encoder thread panicked".to_string())??;
             let elapsed = t0.elapsed().as_secs_f64();
             eprintln!(
                 "encoded {} frames ({}x{} @{}fps, GPU: {}) -> {} in {:.2}s ({:.1} fps)",
