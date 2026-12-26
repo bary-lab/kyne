@@ -1,10 +1,19 @@
 #[cfg(target_os = "macos")]
 pub mod apple_hw;
 pub mod ffmpeg_pipe;
+pub mod gif;
 pub mod mp4_mux;
 
+pub use gif::write_animated_gif;
 use kyne_audio::AudioBuffer;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VideoCodec {
+    #[default]
+    H264,
+    Hevc,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EncoderBackend {
@@ -38,19 +47,37 @@ impl Mp4StreamEncoder {
         audio: Option<AudioBuffer>,
         backend: EncoderBackend,
     ) -> Result<Self, String> {
-        // H.264 4:2:0 requires even dimensions.
+        Self::open_with_codec(out_path, width, height, fps, audio, backend, VideoCodec::H264)
+    }
+
+    pub fn open_with_codec(
+        out_path: impl AsRef<Path>,
+        width: u32,
+        height: u32,
+        fps: u32,
+        audio: Option<AudioBuffer>,
+        backend: EncoderBackend,
+        codec: VideoCodec,
+    ) -> Result<Self, String> {
+        // H.264 / HEVC 4:2:0 requires even dimensions.
         if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
             return Err(format!(
-                "MP4 H.264 requires even canvas dimensions, got {width}x{height}"
+                "MP4 requires even canvas dimensions, got {width}x{height}"
             ));
         }
 
         #[cfg(target_os = "macos")]
         if matches!(backend, EncoderBackend::Auto | EncoderBackend::NativeHw) {
-            // High-quality commercial target bitrate scaled by pixel rate (~16 Mbps at 1080p60).
             let pixels_per_sec = (width as f64) * (height as f64) * (fps.max(1) as f64);
-            let bitrate = ((pixels_per_sec * 0.13).clamp(3_000_000.0, 35_000_000.0)) as i32;
-            let video = apple_hw::VideoToolboxH264Encoder::new(width, height, fps, bitrate)?;
+            let factor = if codec == VideoCodec::Hevc { 0.085 } else { 0.13 };
+            let bitrate = ((pixels_per_sec * factor).clamp(2_500_000.0, 35_000_000.0)) as i32;
+            let video = apple_hw::VideoToolboxH264Encoder::new_with_codec(
+                width,
+                height,
+                fps,
+                bitrate,
+                codec == VideoCodec::Hevc,
+            )?;
             return Ok(Self::AppleHw {
                 out_path: out_path.as_ref().to_path_buf(),
                 width,
@@ -146,6 +173,7 @@ impl Mp4StreamEncoder {
                         width,
                         height,
                         fps,
+                        vps: &stream.vps,
                         sps: &stream.sps,
                         pps: &stream.pps,
                         video_samples: &stream.samples,
@@ -162,11 +190,20 @@ impl Mp4StreamEncoder {
 pub fn available_encoders() -> &'static [&'static str] {
     #[cfg(target_os = "macos")]
     {
-        &["native-videotoolbox-h264-aac", "ffmpeg-pipe", "png", "wav", "contact-sheet"]
+        &[
+            "native-videotoolbox-h264-aac",
+            "native-videotoolbox-hevc-aac",
+            "pure-rust-gif89a",
+            "png-sequence",
+            "ffmpeg-pipe",
+            "png",
+            "wav",
+            "contact-sheet",
+        ]
     }
     #[cfg(not(target_os = "macos"))]
     {
-        &["ffmpeg-pipe", "png", "wav", "contact-sheet"]
+        &["pure-rust-gif89a", "png-sequence", "ffmpeg-pipe", "png", "wav", "contact-sheet"]
     }
 }
 
@@ -204,6 +241,64 @@ mod tests {
         assert!(meta.len() > 2000, "MP4 too small: {} bytes", meta.len());
         let bytes = std::fs::read(&out).unwrap();
         assert_eq!(&bytes[4..8], b"ftyp");
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn encodes_valid_native_hevc_mp4() {
+        let w = 320u32;
+        let h = 180u32;
+        let out = std::env::temp_dir().join("kyne_test_v27_hevc.mp4");
+        let mut enc = Mp4StreamEncoder::open_with_codec(
+            &out,
+            w,
+            h,
+            30,
+            None,
+            EncoderBackend::NativeHw,
+            VideoCodec::Hevc,
+        )
+        .unwrap();
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for f in 0..10u32 {
+            for (i, px) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                px[0] = ((i % w as usize) as u8).wrapping_add((f * 16) as u8);
+                px[1] = (i / w as usize) as u8;
+                px[2] = 200;
+                px[3] = 255;
+            }
+            enc.push_rgba8_frame(&rgba).unwrap();
+        }
+        enc.finish().unwrap();
+        let bytes = std::fs::read(&out).unwrap();
+        assert!(bytes.len() > 1000, "HEVC MP4 too small: {}", bytes.len());
+        assert!(bytes.windows(4).any(|w| w == b"hvc1"), "missing hvc1 box");
+        assert!(bytes.windows(4).any(|w| w == b"hvcC"), "missing hvcC box");
+        let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn encodes_valid_pure_rust_animated_gif89a() {
+        let w = 120u16;
+        let h = 68u16;
+        let out = std::env::temp_dir().join("kyne_test_v27.gif");
+        let mut frames = Vec::new();
+        for f in 0..6u8 {
+            let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
+            for (i, px) in buf.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                px[0] = ((i % w as usize) as u8).wrapping_add(f * 30);
+                px[1] = (i / w as usize) as u8;
+                px[2] = 180;
+                px[3] = 255;
+            }
+            frames.push(buf);
+        }
+        write_animated_gif(&out, w, h, 15, &frames).unwrap();
+        let bytes = std::fs::read(&out).unwrap();
+        assert!(bytes.len() > 800, "GIF too small: {}", bytes.len());
+        assert_eq!(&bytes[0..6], b"GIF89a");
+        assert_eq!(*bytes.last().unwrap(), 0x3B);
         let _ = std::fs::remove_file(&out);
     }
 }

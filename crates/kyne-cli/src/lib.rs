@@ -6,7 +6,9 @@ use kyne_cpu::{
     FrameBuffer, evaluate_and_autofix, list_sequence_frames, render_frame, render_frames_parallel,
     render_frames_rgba8_parallel,
 };
-use kyne_encode::{EncoderBackend, Mp4StreamEncoder, available_encoders};
+use kyne_encode::{
+    EncoderBackend, Mp4StreamEncoder, VideoCodec, available_encoders, write_animated_gif,
+};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -40,7 +42,7 @@ fn print_help(bin_name: &str) {
         "{bin_name} {} — AI-Native Headless GPU Programmatic Video & Motion Graphics Engine
 
 USAGE:
-  {bin_name} render <script.kyne> -o <out.mp4|out.png|out.wav> [--frame N] [--w W --h H] [--fps F] [--cpu] [--encoder auto|native|ffmpeg]
+  {bin_name} render <script.kyne> -o <out.mp4|out.gif|out.png|out.wav|dir/f_%04d.png> [--frame N] [--w W --h H] [--fps F] [--codec h264|hevc] [--gif-fps 20] [--gif-w 640] [--cpu] [--encoder auto|native|ffmpeg]
   {bin_name} preview <script.kyne> -o <sheet.png> [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
   {bin_name} eval <script.kyne> [--autofix] [--write <fixed.json>]
   {bin_name} bench <script.kyne> [--frames N] [--cpu] [--json]
@@ -135,13 +137,144 @@ pub fn render_scene_to_path(
     force_cpu: bool,
     encoder_backend: EncoderBackend,
 ) -> Result<(), String> {
+    render_scene_to_path_ex(
+        scene,
+        out,
+        frame_idx,
+        force_cpu,
+        encoder_backend,
+        VideoCodec::H264,
+        20,
+        640,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_scene_to_path_ex(
+    scene: &Scene,
+    out: &Path,
+    frame_idx: u32,
+    force_cpu: bool,
+    encoder_backend: EncoderBackend,
+    codec: VideoCodec,
+    gif_fps: u32,
+    gif_w: u32,
+) -> Result<(), String> {
     let _ = force_cpu;
     let t0 = Instant::now();
+    let out_str = out.to_string_lossy();
     let ext = out
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("mp4")
         .to_ascii_lowercase();
+
+    // PNG Frame Sequence export (`-o dir/frame_%04d.png`)
+    if ext == "png" && out_str.contains('%') {
+        let total = scene.total_frames();
+        if let Some(parent) = out.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+        }
+        #[cfg(feature = "gpu")]
+        let use_gpu = !force_cpu;
+        #[cfg(not(feature = "gpu"))]
+        let use_gpu = false;
+
+        #[cfg(feature = "gpu")]
+        if use_gpu
+            && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
+        {
+            for fi in 0..total {
+                let p = format_seq_path(&out_str, fi);
+                let fb = gpu.render_frame_fb(scene, fi)?;
+                fb.save_png(&p)?;
+            }
+            eprintln!(
+                "exported {} PNG sequence frames ({}x{}, GPU) -> {} in {:.2}s",
+                total,
+                scene.canvas.width,
+                scene.canvas.height,
+                out.display(),
+                t0.elapsed().as_secs_f64()
+            );
+            return Ok(());
+        }
+        let _ = use_gpu;
+        for fi in 0..total {
+            let p = format_seq_path(&out_str, fi);
+            let fb = render_frame(scene, fi);
+            fb.save_png(&p)?;
+        }
+        eprintln!(
+            "exported {} PNG sequence frames ({}x{}, CPU) -> {} in {:.2}s",
+            total,
+            scene.canvas.width,
+            scene.canvas.height,
+            out.display(),
+            t0.elapsed().as_secs_f64()
+        );
+        return Ok(());
+    }
+
+    // Pure-Rust Animated GIF89a export (`-o out.gif`)
+    if ext == "gif" {
+        let target_fps = gif_fps.clamp(4, 30);
+        let gw = gif_w.clamp(120, 1280).min(scene.canvas.width);
+        let gh = ((scene.canvas.height as f32 * (gw as f32 / scene.canvas.width.max(1) as f32))
+            .round() as u32)
+            .max(32);
+        let n_frames = ((scene.canvas.duration * target_fps as f32).round() as u32).max(1);
+        let total = scene.total_frames().max(1);
+        let indices: Vec<u32> = (0..n_frames)
+            .map(|k| {
+                if n_frames <= 1 {
+                    0
+                } else {
+                    ((k as f32 / (n_frames - 1) as f32) * (total - 1) as f32).round() as u32
+                }
+            })
+            .collect();
+
+        let mut gif_frames: Vec<Vec<u8>> = Vec::with_capacity(indices.len());
+        #[cfg(feature = "gpu")]
+        if !force_cpu
+            && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
+        {
+            for &fi in &indices {
+                let fb = gpu.render_frame_fb(scene, fi)?;
+                let small = if fb.width == gw && fb.height == gh {
+                    fb
+                } else {
+                    fb.resize_bilinear(gw, gh)
+                };
+                gif_frames.push(small.to_rgba8_bytes());
+            }
+        }
+        if gif_frames.is_empty() {
+            let rendered = render_frames_parallel(scene, &indices);
+            for fb in rendered {
+                let small = if fb.width == gw && fb.height == gh {
+                    fb
+                } else {
+                    fb.resize_bilinear(gw, gh)
+                };
+                gif_frames.push(small.to_rgba8_bytes());
+            }
+        }
+        write_animated_gif(out, gw as u16, gh as u16, target_fps, &gif_frames)?;
+        eprintln!(
+            "encoded {} GIF89a frames ({}x{} @{}fps) -> {} in {:.2}s",
+            gif_frames.len(),
+            gw,
+            gh,
+            target_fps,
+            out.display(),
+            t0.elapsed().as_secs_f64()
+        );
+        return Ok(());
+    }
 
     if ext == "wav" {
         let buf = mix_scene_audio(scene);
@@ -165,13 +298,14 @@ pub fn render_scene_to_path(
         } else {
             Some(mix_scene_audio(scene))
         };
-        let mut enc = Mp4StreamEncoder::open(
+        let mut enc = Mp4StreamEncoder::open_with_codec(
             out,
             scene.canvas.width,
             scene.canvas.height,
             scene.canvas.fps,
             audio,
             encoder_backend,
+            codec,
         )?;
 
         #[cfg(feature = "gpu")]
@@ -304,12 +438,27 @@ pub fn render_scene_to_path(
     Ok(())
 }
 
+fn format_seq_path(pattern: &str, idx: u32) -> PathBuf {
+    if let Some(pos) = pattern.find("%04d") {
+        PathBuf::from(format!("{}{:04}{}", &pattern[..pos], idx, &pattern[pos + 4..]))
+    } else if let Some(pos) = pattern.find("%05d") {
+        PathBuf::from(format!("{}{:05}{}", &pattern[..pos], idx, &pattern[pos + 5..]))
+    } else if let Some(pos) = pattern.find("%d") {
+        PathBuf::from(format!("{}{}{}", &pattern[..pos], idx, &pattern[pos + 2..]))
+    } else {
+        PathBuf::from(pattern)
+    }
+}
+
 fn cmd_render(args: &[String]) -> Result<(), String> {
     let input = args.first().ok_or("render requires <script.kyne>")?;
     let mut scene = load_scene_arg(input)?;
     let mut out = PathBuf::from("out.mp4");
     let mut frame_idx = 0u32;
     let mut encoder_backend = EncoderBackend::Auto;
+    let mut codec = VideoCodec::H264;
+    let mut gif_fps = 20u32;
+    let mut gif_w = 640u32;
     let mut force_cpu = false;
 
     let mut i = 1;
@@ -348,6 +497,27 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
             "--cpu" => {
                 force_cpu = true;
             }
+            "--codec" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    codec = match v.to_ascii_lowercase().as_str() {
+                        "hevc" | "h265" | "hvc1" => VideoCodec::Hevc,
+                        _ => VideoCodec::H264,
+                    };
+                }
+            }
+            "--gif-fps" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    gif_fps = v.parse().unwrap_or(20);
+                }
+            }
+            "--gif-w" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    gif_w = v.parse().unwrap_or(640);
+                }
+            }
             "--encoder" => {
                 i += 1;
                 if let Some(v) = args.get(i) {
@@ -363,7 +533,16 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         i += 1;
     }
 
-    render_scene_to_path(&scene, &out, frame_idx, force_cpu, encoder_backend)
+    render_scene_to_path_ex(
+        &scene,
+        &out,
+        frame_idx,
+        force_cpu,
+        encoder_backend,
+        codec,
+        gif_fps,
+        gif_w,
+    )
 }
 
 fn cmd_preview(args: &[String]) -> Result<(), String> {

@@ -19,6 +19,8 @@ pub struct Mp4TrackInput<'a> {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// Optional HEVC VPS (when non-empty, muxes as `hvc1`/`hvcC` instead of `avc1`/`avcC`).
+    pub vps: &'a [u8],
     pub sps: &'a [u8],
     pub pps: &'a [u8],
     pub video_samples: &'a [EncodedVideoSample],
@@ -44,7 +46,7 @@ pub fn write_mp4_faststart(path: impl AsRef<Path>, input: &Mp4TrackInput<'_>) ->
             .map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
     }
 
-    let ftyp = build_ftyp();
+    let ftyp = build_ftyp(!input.vps.is_empty());
     let mdat_payload_len: u64 = input
         .video_samples
         .iter()
@@ -116,13 +118,18 @@ fn wrap_full_box(tag: &[u8; 4], version: u8, flags: u32, body: &[u8]) -> Vec<u8>
     wrap_box(tag, &full)
 }
 
-fn build_ftyp() -> Vec<u8> {
+fn build_ftyp(is_hevc: bool) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(b"isom"); // major brand
     b.extend_from_slice(&0x0000_0200u32.to_be_bytes()); // minor version
     b.extend_from_slice(b"isom");
     b.extend_from_slice(b"iso2");
-    b.extend_from_slice(b"avc1");
+    if is_hevc {
+        b.extend_from_slice(b"hvc1");
+        b.extend_from_slice(b"hevc");
+    } else {
+        b.extend_from_slice(b"avc1");
+    }
     b.extend_from_slice(b"mp41");
     wrap_box(b"ftyp", &b)
 }
@@ -242,24 +249,51 @@ fn build_video_trak(
     let sample_count = input.video_samples.len() as u32;
     let media_dur = sample_count.saturating_mul(frame_delta);
 
-    // avcC configuration record
-    let profile_idc = input.sps.get(1).copied().unwrap_or(100);
-    let profile_compat = input.sps.get(2).copied().unwrap_or(0);
-    let level_idc = input.sps.get(3).copied().unwrap_or(42);
-    let mut avcc = vec![
-        1,              // configurationVersion
-        profile_idc,
-        profile_compat,
-        level_idc,
-        0xFF,           // 4-byte NALU length size minus 1
-        0xE1,           // 1 SPS
-    ];
-    avcc.extend_from_slice(&(input.sps.len() as u16).to_be_bytes());
-    avcc.extend_from_slice(input.sps);
-    avcc.push(1); // 1 PPS
-    avcc.extend_from_slice(&(input.pps.len() as u16).to_be_bytes());
-    avcc.extend_from_slice(input.pps);
-    let avcc_box = wrap_box(b"avcC", &avcc);
+    let is_hevc = !input.vps.is_empty();
+    let codec_cfg_box = if is_hevc {
+        // ISO/IEC 14496-15 HEVCDecoderConfigurationRecord (`hvcC`)
+        let mut hvcc = vec![
+            1, // configurationVersion
+            0x01, // general_profile_idc = Main (1)
+            0x60, 0x00, 0x00, 0x00, // general_profile_compatibility_flags
+            0x90, 0x00, 0x00, 0x00, 0x00, 0x00, // general_constraint_indicator_flags
+            150,  // general_level_idc = Level 5.0 (supports up to 4K60)
+            0xF0, 0x00, // min_spatial_segmentation_idc
+            0xFC, // parallelismType
+            0xFD, // chromaFormat = 4:2:0 (1)
+            0xF8, // bitDepthLumaMinus8 = 0 (8-bit)
+            0xF8, // bitDepthChromaMinus8 = 0 (8-bit)
+            0x00, 0x00, // avgFrameRate
+            0x0F, // numTemporalLayers=1, temporalIdNested=1, lengthSizeMinusOne=3 (4 bytes)
+            3,    // numOfArrays (VPS, SPS, PPS)
+        ];
+        for (nalu_type, data) in [(32u8, input.vps), (33u8, input.sps), (34u8, input.pps)] {
+            hvcc.push(0x80 | nalu_type);
+            hvcc.extend_from_slice(&1u16.to_be_bytes());
+            hvcc.extend_from_slice(&(data.len() as u16).to_be_bytes());
+            hvcc.extend_from_slice(data);
+        }
+        wrap_box(b"hvcC", &hvcc)
+    } else {
+        // avcC configuration record
+        let profile_idc = input.sps.get(1).copied().unwrap_or(100);
+        let profile_compat = input.sps.get(2).copied().unwrap_or(0);
+        let level_idc = input.sps.get(3).copied().unwrap_or(42);
+        let mut avcc = vec![
+            1, // configurationVersion
+            profile_idc,
+            profile_compat,
+            level_idc,
+            0xFF, // 4-byte NALU length size minus 1
+            0xE1, // 1 SPS
+        ];
+        avcc.extend_from_slice(&(input.sps.len() as u16).to_be_bytes());
+        avcc.extend_from_slice(input.sps);
+        avcc.push(1); // 1 PPS
+        avcc.extend_from_slice(&(input.pps.len() as u16).to_be_bytes());
+        avcc.extend_from_slice(input.pps);
+        wrap_box(b"avcC", &avcc)
+    };
 
     // colr (nclx Rec.709 colorimetry for exact color fidelity in QuickTime/Chrome)
     let mut colr = Vec::new();
@@ -270,27 +304,27 @@ fn build_video_trak(
     colr.push(0); // video range
     let colr_box = wrap_box(b"colr", &colr);
 
-    // avc1 visual sample entry
-    let mut avc1 = Vec::new();
-    avc1.extend_from_slice(&[0u8; 6]); // reserved
-    avc1.extend_from_slice(&1u16.to_be_bytes()); // data_ref_index
-    avc1.extend_from_slice(&[0u8; 16]); // pre_defined + reserved
-    avc1.extend_from_slice(&(input.width as u16).to_be_bytes());
-    avc1.extend_from_slice(&(input.height as u16).to_be_bytes());
-    avc1.extend_from_slice(&0x0048_0000u32.to_be_bytes()); // horiz 72 dpi
-    avc1.extend_from_slice(&0x0048_0000u32.to_be_bytes()); // vert 72 dpi
-    avc1.extend_from_slice(&0u32.to_be_bytes()); // reserved
-    avc1.extend_from_slice(&1u16.to_be_bytes()); // frame_count
-    avc1.extend_from_slice(&[0u8; 32]); // compressorname
-    avc1.extend_from_slice(&0x0018u16.to_be_bytes()); // depth 24
-    avc1.extend_from_slice(&(-1i16).to_be_bytes()); // pre_defined
-    avc1.extend_from_slice(&avcc_box);
-    avc1.extend_from_slice(&colr_box);
-    let avc1_box = wrap_box(b"avc1", &avc1);
+    // avc1 / hvc1 visual sample entry
+    let mut entry = Vec::new();
+    entry.extend_from_slice(&[0u8; 6]); // reserved
+    entry.extend_from_slice(&1u16.to_be_bytes()); // data_ref_index
+    entry.extend_from_slice(&[0u8; 16]); // pre_defined + reserved
+    entry.extend_from_slice(&(input.width as u16).to_be_bytes());
+    entry.extend_from_slice(&(input.height as u16).to_be_bytes());
+    entry.extend_from_slice(&0x0048_0000u32.to_be_bytes()); // horiz 72 dpi
+    entry.extend_from_slice(&0x0048_0000u32.to_be_bytes()); // vert 72 dpi
+    entry.extend_from_slice(&0u32.to_be_bytes()); // reserved
+    entry.extend_from_slice(&1u16.to_be_bytes()); // frame_count
+    entry.extend_from_slice(&[0u8; 32]); // compressorname
+    entry.extend_from_slice(&0x0018u16.to_be_bytes()); // depth 24
+    entry.extend_from_slice(&(-1i16).to_be_bytes()); // pre_defined
+    entry.extend_from_slice(&codec_cfg_box);
+    entry.extend_from_slice(&colr_box);
+    let sample_entry_box = wrap_box(if is_hevc { b"hvc1" } else { b"avc1" }, &entry);
 
     let mut stsd_body = Vec::new();
     stsd_body.extend_from_slice(&1u32.to_be_bytes());
-    stsd_body.extend_from_slice(&avc1_box);
+    stsd_body.extend_from_slice(&sample_entry_box);
     let stsd = wrap_full_box(b"stsd", 0, 0, &stsd_body);
 
     // stts (constant frame rate)

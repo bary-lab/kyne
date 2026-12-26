@@ -24,6 +24,7 @@ type CMBlockBufferRef = *mut c_void;
 type AudioConverterRef = *mut c_void;
 
 const K_CM_VIDEO_CODEC_TYPE_H264: u32 = 0x6176_6331; // 'avc1'
+const K_CM_VIDEO_CODEC_TYPE_HEVC: u32 = 0x6876_6331; // 'hvc1'
 const K_CV_PIXEL_FORMAT_420V: u32 = 0x3432_3076; // '420v' NV12 video-range BT.709
 const K_CF_NUMBER_SINT32_TYPE: isize = 3;
 const K_AUDIO_FORMAT_LINEAR_PCM: u32 = 0x6C70_636D; // 'lpcm'
@@ -178,6 +179,14 @@ unsafe extern "C" {
         parameter_set_count_out: *mut usize,
         nal_unit_header_length_out: *mut i32,
     ) -> OSStatus;
+    fn CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+        video_desc: CMFormatDescriptionRef,
+        parameter_set_index: usize,
+        parameter_set_pointer_out: *mut *const u8,
+        parameter_set_size_out: *mut usize,
+        parameter_set_count_out: *mut usize,
+        nal_unit_header_length_out: *mut i32,
+    ) -> OSStatus;
     fn CMBlockBufferGetDataLength(the_buffer: CMBlockBufferRef) -> usize;
     fn CMBlockBufferCopyDataBytes(
         the_source_buffer: CMBlockBufferRef,
@@ -195,6 +204,7 @@ unsafe extern "C" {
     static kVTCompressionPropertyKey_MaxKeyFrameInterval: CFStringRef;
     static kVTCompressionPropertyKey_ProfileLevel: CFStringRef;
     static kVTProfileLevel_H264_High_AutoLevel: CFStringRef;
+    static kVTProfileLevel_HEVC_Main_AutoLevel: CFStringRef;
     static kVTCompressionPropertyKey_ColorPrimaries: CFStringRef;
     static kVTCompressionPropertyKey_TransferFunction: CFStringRef;
     static kVTCompressionPropertyKey_YCbCrMatrix: CFStringRef;
@@ -257,6 +267,8 @@ unsafe extern "C" {
 }
 
 struct VtCollector {
+    is_hevc: bool,
+    vps: Vec<u8>,
     sps: Vec<u8>,
     pps: Vec<u8>,
     samples: Vec<EncodedVideoSample>,
@@ -290,31 +302,73 @@ extern "C" fn vt_output_callback(
                 let mut len_out: usize = 0;
                 let mut count_out: usize = 0;
                 let mut nal_len: i32 = 0;
-                if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                    desc,
-                    0,
-                    &mut ptr_out,
-                    &mut len_out,
-                    &mut count_out,
-                    &mut nal_len,
-                ) == 0
-                    && !ptr_out.is_null()
-                    && len_out > 0
-                {
-                    collector.sps = std::slice::from_raw_parts(ptr_out, len_out).to_vec();
-                }
-                if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                    desc,
-                    1,
-                    &mut ptr_out,
-                    &mut len_out,
-                    &mut count_out,
-                    &mut nal_len,
-                ) == 0
-                    && !ptr_out.is_null()
-                    && len_out > 0
-                {
-                    collector.pps = std::slice::from_raw_parts(ptr_out, len_out).to_vec();
+                if collector.is_hevc {
+                    if CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+                        desc,
+                        0,
+                        &mut ptr_out,
+                        &mut len_out,
+                        &mut count_out,
+                        &mut nal_len,
+                    ) == 0
+                        && !ptr_out.is_null()
+                        && len_out > 0
+                    {
+                        collector.vps = std::slice::from_raw_parts(ptr_out, len_out).to_vec();
+                    }
+                    if CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+                        desc,
+                        1,
+                        &mut ptr_out,
+                        &mut len_out,
+                        &mut count_out,
+                        &mut nal_len,
+                    ) == 0
+                        && !ptr_out.is_null()
+                        && len_out > 0
+                    {
+                        collector.sps = std::slice::from_raw_parts(ptr_out, len_out).to_vec();
+                    }
+                    if CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+                        desc,
+                        2,
+                        &mut ptr_out,
+                        &mut len_out,
+                        &mut count_out,
+                        &mut nal_len,
+                    ) == 0
+                        && !ptr_out.is_null()
+                        && len_out > 0
+                    {
+                        collector.pps = std::slice::from_raw_parts(ptr_out, len_out).to_vec();
+                    }
+                } else {
+                    if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                        desc,
+                        0,
+                        &mut ptr_out,
+                        &mut len_out,
+                        &mut count_out,
+                        &mut nal_len,
+                    ) == 0
+                        && !ptr_out.is_null()
+                        && len_out > 0
+                    {
+                        collector.sps = std::slice::from_raw_parts(ptr_out, len_out).to_vec();
+                    }
+                    if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                        desc,
+                        1,
+                        &mut ptr_out,
+                        &mut len_out,
+                        &mut count_out,
+                        &mut nal_len,
+                    ) == 0
+                        && !ptr_out.is_null()
+                        && len_out > 0
+                    {
+                        collector.pps = std::slice::from_raw_parts(ptr_out, len_out).to_vec();
+                    }
                 }
             }
         }
@@ -355,6 +409,7 @@ pub struct VideoToolboxH264Encoder {
 unsafe impl Send for VideoToolboxH264Encoder {}
 
 pub struct EncodedH264Stream {
+    pub vps: Vec<u8>,
     pub sps: Vec<u8>,
     pub pps: Vec<u8>,
     pub samples: Vec<EncodedVideoSample>,
@@ -362,7 +417,19 @@ pub struct EncodedH264Stream {
 
 impl VideoToolboxH264Encoder {
     pub fn new(width: u32, height: u32, fps: u32, bitrate_bps: i32) -> Result<Self, String> {
+        Self::new_with_codec(width, height, fps, bitrate_bps, false)
+    }
+
+    pub fn new_with_codec(
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate_bps: i32,
+        hevc: bool,
+    ) -> Result<Self, String> {
         let mut collector = Box::new(VtCollector {
+            is_hevc: hevc,
+            vps: Vec::new(),
             sps: Vec::new(),
             pps: Vec::new(),
             samples: Vec::new(),
@@ -372,11 +439,16 @@ impl VideoToolboxH264Encoder {
         let mut session: VTCompressionSessionRef = ptr::null_mut();
 
         unsafe {
+            let codec_fourcc = if hevc {
+                K_CM_VIDEO_CODEC_TYPE_HEVC
+            } else {
+                K_CM_VIDEO_CODEC_TYPE_H264
+            };
             let status = VTCompressionSessionCreate(
                 ptr::null(),
                 width as i32,
                 height as i32,
-                K_CM_VIDEO_CODEC_TYPE_H264,
+                codec_fourcc,
                 ptr::null(),
                 ptr::null(),
                 ptr::null(),
@@ -398,10 +470,15 @@ impl VideoToolboxH264Encoder {
                 kVTCompressionPropertyKey_AllowFrameReordering,
                 kCFBooleanFalse as CFTypeRef,
             );
+            let profile = if hevc {
+                kVTProfileLevel_HEVC_Main_AutoLevel
+            } else {
+                kVTProfileLevel_H264_High_AutoLevel
+            };
             let _ = VTSessionSetProperty(
                 session,
                 kVTCompressionPropertyKey_ProfileLevel,
-                kVTProfileLevel_H264_High_AutoLevel as CFTypeRef,
+                profile as CFTypeRef,
             );
             let _ = VTSessionSetProperty(
                 session,
@@ -722,6 +799,7 @@ impl VideoToolboxH264Encoder {
             return Err(err);
         }
         Ok(EncodedH264Stream {
+            vps: std::mem::take(&mut self.collector.vps),
             sps: std::mem::take(&mut self.collector.sps),
             pps: std::mem::take(&mut self.collector.pps),
             samples: std::mem::take(&mut self.collector.samples),

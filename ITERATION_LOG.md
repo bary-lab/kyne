@@ -478,3 +478,19 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **32/32 passed, 0 warnings** (`KYNE_SPEC` `< 1,000` tokens verified).
   - Visual Inspection (`read_file` on `v26_audio_viz.png`, rendered in `106.1 ms`): caught & fixed right-side high-frequency roll-off with perceptual pink-noise tilt and symmetric 360° radial ring mirroring.
 - **Next-Round Plan (`v2.7.0`)**: **Multi-Format Pro Codec & Delivery Suite** — native Apple VideoToolbox **HEVC / H.265 (`hvc1`/`hvcC`)** hardware encoding (`--codec h264|hevc`), **zero-dependency pure-Rust Animated GIF89a exporter** (`-o preview.gif` with median/6×7×6 palette + Floyd-Steinberg dither + LZW!), and **PNG Frame Sequence export** (`-o frames/f_%04d.png`)!
+
+---
+
+## `v2.7.0` — Pro Multi-Format Delivery: Native VideoToolbox HEVC/H.265 (`hvc1`/`hvcC`), Pure-Rust GIF89a & PNG Sequences
+- **Changes**:
+  - Added native Apple VideoToolbox **HEVC / H.265** (`--codec hevc`, `kCMVideoCodecType_HEVC`, `CMVideoFormatDescriptionGetHEVCParameterSetAtIndex` VPS/SPS/PPS extraction) + pure-Rust ISO/IEC 14496-15 `hvc1`/`hvcC` FastStart MP4 muxer (`crates/kyne-encode/src/mp4_mux.rs` & `apple_hw.rs`).
+  - Built zero-dependency pure-Rust **Animated GIF89a** encoder (`crates/kyne-encode/src/gif.rs`) featuring multi-frame Median-Cut 256-color quantization, 5-bit RGB LUT acceleration, gentle Floyd-Steinberg error-diffusion dithering, variable-width 8-to-12-bit LZW compression, and `NETSCAPE2.0` looping (`-o preview.gif --gif-fps 15 --gif-w 540`).
+  - Added **PNG Frame Sequence** export (`-o dir/frame_%04d.png`) in `kyne-cli`.
+  - Added unit tests `encodes_valid_native_hevc_mp4` and `encodes_valid_pure_rust_animated_gif89a`.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **34/34 passed, 0 warnings**.
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.01 MiB` (`1,058,944 B`, `< 1.5 MB`)**, **`kyne` = `2.40 MiB` (`2,511,344 B`, `< 5.0 MB`)**.
+  - Live Showcase 01 Pro Export Verification:
+    - **HEVC/H.265 1080p60 MP4**: **`2.36 s (152.9 fps)`**, **`6.2 MB`** (`30%` smaller than `8.8 MB` H.264!), verified `6.000s 1920x1080 video=1 audio=1` via Apple `AVFoundation`.
+    - **Pure-Rust GIF89a**: `90 frames 540×304 @15fps` in **`1.82 s`** (`3.7 MB`), verified `90` decodable frames via Apple `ImageIO`.
+- **Next-Round Plan (`v2.8.0`)**: Upgrade AI-native quality & CI loop with **WCAG 2.1 Luminance Contrast Audit + Autofix** inside `kyne eval` (sampling real rendered background luminance behind every text box!) AND **`kyne diff <a.png|a.kyne> <b.png|b.kyne>`** (PSNR, structural similarity SSIM, max delta, and visual heatmap diff PNG export)!
