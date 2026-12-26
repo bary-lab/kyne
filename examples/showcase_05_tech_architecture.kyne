@@ -1,0 +1,108 @@
+# Kyne Flagship Showcase 05: Stripe / Vercel Tech Architecture Launch Film (1920x1080 @ 60fps, 6.0s)
+# Showcases: Blueprint & 3D Perspective Grids, After Effects SVG Trim Paths + Glowing Tips,
+#            Procedural Polygon/Star Nodes, Live Oscilloscope Audio Wave & Kinetic Typography
+
+canvas 1920x1080 @60 dur=6.0 bg=#040711
+grade aces exp=1.05 contrast=1.08 sat=1.10 vig=0.28 grain=0.012 bloom=0.38:0.76:1.8
+
+# ==================== ACT 1: BLUEPRINT HERO & LIVE OSCILLOSCOPE (0.0s - 2.35s) ====================
+grid blueprint style=lines x=960 y=540 w=1920 h=1080 spacing=64 thickness=1.1 color=#38BDF824 fade=0.80 scroll_x=18 scroll_y=-10 t=0.0..2.35 exit=fade:0.25
+circle amb_l x=480 y=260 r=520 fill=radial(#6366F122,#6366F100) blend=screen t=0.0..6.0
+circle amb_r x=1460 y=740 r=520 fill=radial(#0EA5E920,#0EA5E900) blend=screen t=0.0..6.0
+
+rect badge_bg x=960 y=156 w=528 h=44 r=22 fill=#0C152ACC stroke=#38BDF855:1.2 backdrop_blur=18 t=0.0..2.32 enter=fade:0.25 exit=fade:0.20
+text badge_txt "ARCHITECTURE  ·  ZERO-DEPENDENCY ENGINE" x=960 y=157 size=15 weight=600 fill=#7DD3FC tracking=2.0 mono=true t=0.0..2.32 enter=fade:0.25 exit=fade:0.20
+
+text h1_a1 "One Pipeline.\nZero Browser Overhead." x=960 y=336 size=86 weight=700 fill=linear(90,#FFFFFF,#7DD3FC) tracking=-2.8 lh=1.08 stagger=word glow=10:#38BDF855 t=0.0..2.32 enter=slide_up:0.42 exit=fade:0.20
+text sub_a1 "从 < 1,000 Token 声明式脚本到 Metal 计算着色器与硬件 NV12 直出" x=960 y=506 size=28 weight=400 fill=#CBD5E1 stagger=mask t=0.16..2.32 enter=fade:0.35 exit=fade:0.20
+
+# Live Oscilloscope Audio Wave Panel
+rect scope_card x=960 y=706 w=1220 h=194 r=28 fill=#091022CC stroke=#38BDF848:1.5 backdrop_blur=24 shadow=0:22:56:#000000A8 t=0.08..2.32 enter=slide_up:0.42 exit=fade:0.20
+text scope_lbl "REAL-TIME 48KHZ AUDIO DSP  ·  SYNCED TO GPU SHADERS" x=960 y=636 size=14 weight=600 fill=#94A3B8 mono=true tracking=1.8 t=0.14..2.32 enter=fade:0.30 exit=fade:0.20
+audio_viz scope_wave style=wave x=960 y=724 w=1120 h=132 bars=96 fill=linear(0,#38BDF8,#818CF8,#34D399) gain=2.6 t=0.12..2.32 enter=fade:0.30 exit=fade:0.20
+
+text strip_a1 "KYNE DSL   →   ANALYTICAL VECTOR   →   WGPU COMPUTE   →   VIDEOTOOLBOX NV12" x=960 y=874 size=18 weight=600 fill=#94A3B8 mono=true tracking=1.6 t=0.22..2.32 enter=fade:0.35 exit=fade:0.20
+
+trans t_arch type=wipe_left t=2.14..2.46
+
+# ==================== ACT 2: 3D PERSPECTIVE FLOOR + TRIM-PATH COMPUTE GRAPH (2.26s - 6.0s) ====================
+grid persp_floor style=perspective x=960 y=540 w=1920 h=1080 spacing=58 thickness=1.2 color=#38BDF830 fade=0.86 scroll_y=42 t=2.26..6.0 enter=fade:0.45
+grid top_dots style=dots x=960 y=280 w=1920 h=560 spacing=54 thickness=1.2 color=#818CF822 fade=0.80 t=2.26..6.0 enter=fade:0.45
+
+text h1_a2 "Zero-Copy GPU Compute Graph" x=960 y=132 size=56 weight=700 fill=linear(90,#FFFFFF,#A5B4FC) tracking=-1.8 stagger=word t=2.34..6.0 enter=slide_up:0.45
+text sub_a2 "全链路零拷贝计算管线 · 支持 H.264 / HEVC / GIF89a 与确定性 AI 质检回环" x=960 y=194 size=23 weight=400 fill=#CBD5E1 stagger=mask t=2.54..6.0 enter=fade:0.40
+
+# --- Stage 01: Kyne DSL ---
+rect n1_card x=276 y=462 w=336 h=312 r=26 fill=#0B1124D8 stroke=#818CF862:1.6 backdrop_blur=24 shadow=0:22:56:#000000A8 t=2.40..6.0 enter=slide_up:0.48
+poly n1_hex x=276 y=378 sides=6 r=30 fill=#818CF822 stroke=#818CF8:2.8 trim=0..0 tip_glow=true t=2.48..6.0
+anim n1_hex.trim_end 0.0 -> 1.0 t=2.50..3.10 ease=out_cubic
+text n1_num "01 · PARSE" x=276 y=438 size=14 weight=600 fill=#A5B4FC mono=true tracking=1.8 t=2.52..6.0 enter=fade:0.35
+text n1_title "Kyne DSL" x=276 y=482 size=34 weight=700 fill=#FFFFFF tracking=-0.8 t=2.56..6.0 enter=fade:0.35
+text n1_desc "< 1,000 Token Spec\nSpring & Cubic Bézier" x=276 y=552 size=20 weight=400 fill=#CBD5E1 lh=1.42 t=2.60..6.0 enter=fade:0.35
+
+# --- Stage 02: wgpu Metal ---
+rect n2_card x=732 y=462 w=336 h=312 r=26 fill=#0C162EDD stroke=#38BDF86A:1.6 backdrop_blur=24 shadow=0:22:56:#000000A8 t=2.56..6.0 enter=slide_up:0.48
+poly n2_oct x=732 y=378 sides=8 r=30 fill=#38BDF822 stroke=#38BDF8:2.8 trim=0..0 tip_glow=true t=2.66..6.0
+anim n2_oct.trim_end 0.0 -> 1.0 t=2.70..3.32 ease=out_cubic
+text n2_num "02 · COMPUTE" x=732 y=438 size=14 weight=600 fill=#7DD3FC mono=true tracking=1.8 t=2.68..6.0 enter=fade:0.35
+text n2_title "wgpu Shaders" x=732 y=482 size=34 weight=700 fill=#FFFFFF tracking=-0.8 t=2.72..6.0 enter=fade:0.35
+text n2_desc "Scissor AABB Dispatch\nMesh · Bloom · AgX" x=732 y=552 size=20 weight=400 fill=#CBD5E1 lh=1.42 t=2.76..6.0 enter=fade:0.35
+
+# --- Stage 03: BT.709 NV12 ---
+rect n3_card x=1188 y=462 w=336 h=312 r=26 fill=#11132ADD stroke=#C084FC68:1.6 backdrop_blur=24 shadow=0:22:56:#000000A8 t=2.72..6.0 enter=slide_up:0.48
+poly n3_hex x=1188 y=378 sides=6 r=30 fill=#C084FC22 stroke=#C084FC:2.8 trim=0..0 tip_glow=true t=2.86..6.0
+anim n3_hex.trim_end 0.0 -> 1.0 t=2.92..3.54 ease=out_cubic
+text n3_num "03 · ZERO-COPY" x=1188 y=438 size=14 weight=600 fill=#D8B4FE mono=true tracking=1.8 t=2.84..6.0 enter=fade:0.35
+text n3_title "BT.709 NV12" x=1188 y=482 size=34 weight=700 fill=#FFFFFF tracking=-0.8 t=2.88..6.0 enter=fade:0.35
+text n3_desc "3.11 MB / Frame Read\nTriple-Buffered Ring" x=1188 y=552 size=20 weight=400 fill=#CBD5E1 lh=1.42 t=2.92..6.0 enter=fade:0.35
+
+# --- Stage 04: Pro Codecs ---
+rect n4_card x=1644 y=462 w=336 h=312 r=26 fill=#0B1A24DD stroke=#34D3996A:1.6 backdrop_blur=24 shadow=0:22:56:#000000A8 t=2.88..6.0 enter=slide_up:0.48
+poly n4_star x=1644 y=378 sides=5 r=31 inner_r=15 fill=#34D39922 stroke=#34D399:2.6 trim=0..0 tip_glow=true t=3.06..6.0
+anim n4_star.trim_end 0.0 -> 1.0 t=3.14..3.80 ease=out_cubic
+text n4_num "04 · DELIVER" x=1644 y=438 size=14 weight=600 fill=#6EE7B7 mono=true tracking=1.8 t=3.00..6.0 enter=fade:0.35
+text n4_title "Pro Codecs" x=1644 y=482 size=34 weight=700 fill=#FFFFFF tracking=-0.8 t=3.04..6.0 enter=fade:0.35
+text n4_desc "H.264 · HEVC / H.265\nGIF89a · PNG Sequence" x=1644 y=552 size=20 weight=400 fill=#CBD5E1 lh=1.42 t=3.08..6.0 enter=fade:0.35
+
+# --- Fiber-Optic Trim-Path Connectors (Stage 1 -> 2 -> 3 -> 4) ---
+svg link_12_base x=504 y=462 w=112 h=36 path="M 4 18 L 108 18" stroke=#38BDF826:3.0 t=2.60..6.0 enter=fade:0.30
+svg link_12 x=504 y=462 w=112 h=36 path="M 4 18 L 108 18" stroke=#38BDF8:4.0 trim=0..0 tip_glow=true t=2.68..6.0
+anim link_12.trim_end 0.0 -> 1.0 t=2.72..3.18 ease=out_expo
+
+svg link_23_base x=960 y=462 w=112 h=36 path="M 4 18 L 108 18" stroke=#A855F726:3.0 t=2.76..6.0 enter=fade:0.30
+svg link_23 x=960 y=462 w=112 h=36 path="M 4 18 L 108 18" stroke=#C084FC:4.0 trim=0..0 tip_glow=true t=2.98..6.0
+anim link_23.trim_end 0.0 -> 1.0 t=3.04..3.50 ease=out_expo
+
+svg link_34_base x=1416 y=462 w=112 h=36 path="M 4 18 L 108 18" stroke=#34D39926:3.0 t=2.92..6.0 enter=fade:0.30
+svg link_34 x=1416 y=462 w=112 h=36 path="M 4 18 L 108 18" stroke=#34D399:4.0 trim=0..0 tip_glow=true t=3.26..6.0
+anim link_34.trim_end 0.0 -> 1.0 t=3.34..3.80 ease=out_expo
+
+# --- Glowing Curved AI Autofix Feedback Loop (Stage 4 -> Stage 1) ---
+svg loop_base x=960 y=684 w=1380 h=124 path="M 1372 8 L 1372 72 Q 1372 112 1332 112 L 48 112 Q 8 112 8 72 L 8 8" stroke=#34D39924:2.5 t=3.20..6.0 enter=fade:0.40
+svg loop_pulse x=960 y=684 w=1380 h=124 path="M 1372 8 L 1372 72 Q 1372 112 1332 112 L 48 112 Q 8 112 8 72 L 8 8" stroke=#34D399:3.8 trim=0..0 tip_glow=true t=3.68..6.0
+anim loop_pulse.trim_end 0.0 -> 1.0 t=3.74..5.25 ease=in_out_cubic
+anim loop_pulse.trim_start 0.0 -> 0.55 t=4.20..5.60 ease=in_out_cubic
+
+rect loop_tag_bg x=960 y=734 w=468 h=40 r=20 fill=#07161CE6 stroke=#34D39966:1.3 backdrop_blur=16 t=3.85..6.0 enter=scale_pop:0.40
+text loop_tag_txt "AI FEEDBACK  ·  EVAL --AUTOFIX + WCAG + DIFF" x=960 y=735 size=14 weight=600 fill=#6EE7B7 mono=true tracking=1.3 t=3.88..6.0 enter=fade:0.35
+
+# --- Bottom Telemetry Console Bar ---
+rect tele_bar x=960 y=870 w=1460 h=84 r=42 fill=#091022DA stroke=#38BDF844:1.4 backdrop_blur=24 shadow=0:18:48:#000000AA t=3.20..6.0 enter=slide_up:0.45
+text tele_l "EVAL GATE · 0 ISSUES" x=460 y=871 size=20 weight=600 fill=#34D399 mono=true tracking=1.0 t=3.32..6.0 enter=fade:0.35
+text tele_c "164–220 FPS @ 1080P60" x=960 y=871 size=22 weight=700 fill=#7DD3FC mono=true tracking=0.8 t=3.36..6.0 enter=fade:0.35
+text tele_r "1.01 MiB LITE · 2.41 MiB GPU" x=1460 y=871 size=20 weight=600 fill=#A5B4FC mono=true tracking=0.8 t=3.40..6.0 enter=fade:0.35
+
+text foot_a2 "kyne v3.0  ·  Pure Rust 2024  ·  Metal / Vulkan / DX12" x=960 y=962 size=19 weight=500 fill=#94A3B8 mono=true tracking=1.0 t=3.45..6.0 enter=fade:0.40
+
+# ==================== SOUND DESIGN ====================
+audio pad synth=pad freq=98 t=0.0 dur=6.0 vol=-14db fade=0.20:0.45 lowpass=1800
+audio open_hit synth=sub_hit freq=55 t=0.14 vol=-5db
+audio scope_pulse synth=pulse freq=130.81 t=0.12 dur=2.05 vol=-9db fade=0.05:0.15
+audio scope_arp synth=arp freq=261.63 t=0.20 dur=2.00 vol=-9db fade=0.08:0.18
+audio sw_arch synth=whoosh t=2.12 dur=0.45 vol=-8db
+audio hit_arch synth=sub_hit freq=58 t=2.34 vol=-5db
+audio c1 synth=click freq=900 t=2.72 vol=-11db
+audio c2 synth=click freq=1050 t=3.04 vol=-11db
+audio c3 synth=click freq=1200 t=3.34 vol=-11db
+audio loop_riser synth=riser freq=240 t=3.74 dur=1.45 vol=-12db
+audio end_chime synth=chime freq=587.33 t=5.15 dur=0.82 vol=-9db

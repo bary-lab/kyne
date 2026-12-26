@@ -1,0 +1,84 @@
+# Kyne Flagship Showcase 04: 9:16 Vertical Viral Audio-Reactive Short (1080x1920 @ 60fps, 6.0s)
+# Showcases: 4-point Mesh Aurora, Dot Grid, 360° Symmetric FFT Ring, Equalizer Bars,
+#            Kinetic Staggered Typography, Baseline Mask Wipes & Word-by-Word Glowing Karaoke
+
+canvas 1080x1920 @60 dur=6.0 bg=#050816
+grade aces exp=1.06 contrast=1.08 sat=1.12 vig=0.28 grain=0.014 bloom=0.36:0.78:1.4
+
+# ==================== PROCEDURAL AURORA + TECH BACKDROP ====================
+mesh aurora x=540 y=960 w=1080 h=1920 colors=#050816,#1E1B4B,#0C4A6E,#3B0764 speed=0.72 scale=1.15 seed=7 t=0.0..6.0
+grid dot_bg style=dots x=540 y=960 w=1080 h=1920 spacing=52 thickness=1.5 color=#94A3B830 fade=0.76 scroll_y=-16 t=0.0..6.0
+circle glow_top x=540 y=320 r=460 fill=radial(#38BDF824,#38BDF800) blend=screen t=0.0..6.0
+circle glow_mid x=540 y=1040 r=440 fill=radial(#A855F722,#A855F700) blend=screen t=0.0..6.0
+particles bokeh x=540 y=960 w=1080 h=1920 count=30 color=#7DD3FC2A min_r=2 max_r=6 speed=24 seed=42 t=0.0..6.0
+
+# ==================== TOP PERSISTENT LIVE PILL ====================
+rect live_pill x=540 y=176 w=468 h=52 r=26 fill=#0B1120CC stroke=#38BDF855:1.4 backdrop_blur=20 shadow=0:10:28:#00000080 t=0.0..6.0 enter=fade:0.25
+circle live_dot x=346 y=176 r=6 fill=#34D399 t=0.0..6.0 enter=fade:0.25
+anim live_dot.scale 0.85 -> 1.35 t=0.40..0.90 ease=in_out_sine
+anim live_dot.scale 1.35 -> 0.85 t=0.90..1.40 ease=in_out_sine
+anim live_dot.scale 0.85 -> 1.35 t=1.80..2.30 ease=in_out_sine
+anim live_dot.scale 1.35 -> 0.85 t=2.30..2.80 ease=in_out_sine
+anim live_dot.scale 0.85 -> 1.35 t=3.20..3.70 ease=in_out_sine
+anim live_dot.scale 1.35 -> 0.85 t=3.70..4.20 ease=in_out_sine
+text live_txt "KYNE STUDIO  ·  LIVE 48KHZ FFT" x=558 y=177 size=18 weight=600 fill=#E0F2FE tracking=1.6 mono=true t=0.0..6.0 enter=fade:0.25
+
+# ==================== ACT 1: 360° AUDIO RING + KINETIC HOOK (0.0s - 2.95s) ====================
+text a1_h1 "Sound Becomes\nPure Motion." x=540 y=378 size=86 weight=700 fill=linear(90,#FFFFFF,#7DD3FC) tracking=-2.5 lh=1.08 stagger=word glow=10:#38BDF855 t=0.0..2.92 enter=slide_up:0.42 exit=fade:0.22
+text a1_sub "实时音频频谱驱动 · 9:16 竖屏 60fps 硬件直出" x=540 y=542 size=27 weight=400 fill=#CBD5E1 stagger=mask t=0.18..2.92 enter=fade:0.35 exit=fade:0.22
+
+# Centerpiece 360° Symmetric FFT Ring Visualizer
+audio_viz ring_viz style=ring x=540 y=960 w=620 h=620 bars=48 fill=linear(45,#38BDF8,#818CF8,#F472B6) mirror=true gain=2.4 t=0.0..2.92 enter=scale_pop:0.40 exit=fade:0.22
+circle ring_core x=540 y=960 r=148 fill=#070B18DE stroke=#38BDF868:2.0 backdrop_blur=24 shadow=0:22:56:#000000AA t=0.0..2.92 enter=scale_pop:0.36 exit=fade:0.22
+svg core_logo x=540 y=924 w=72 h=72 src="<svg viewBox='0 0 64 64'><path d='M32 4 L58 20 L58 44 L32 60 L6 44 L6 20 Z' fill='none' stroke='#818CF8' stroke-width='3.8'/><path d='M32 16 L47 25 L47 39 L32 48 L17 39 L17 25 Z' fill='#38BDF8'/><circle cx='32' cy='32' r='6' fill='#FFFFFF'/></svg>" t=0.0..2.92 enter=scale_pop:0.35 exit=fade:0.22
+text core_hz "48 kHz" x=540 y=1002 size=26 weight=700 fill=#F8FAFC mono=true tracking=0.5 t=0.04..2.92 enter=fade:0.30 exit=fade:0.22
+text core_fps "1080×1920 · 60 FPS" x=540 y=1036 size=15 weight=600 fill=#7DD3FC mono=true tracking=1.0 t=0.06..2.92 enter=fade:0.30 exit=fade:0.22
+
+# Word-by-Word Glowing Karaoke Caption Card (Act 1)
+rect cap1_card x=540 y=1480 w=880 h=188 r=32 fill=#090E1ECC stroke=#38BDF844:1.5 backdrop_blur=24 shadow=0:20:54:#00000099 t=0.10..2.92 enter=slide_up:0.42 exit=fade:0.22
+text cap1_txt "Every beat drives Metal\nshaders in real time" x=540 y=1482 size=40 weight=700 fill=#94A3B8 highlight=#38BDF8 glow=12:#38BDF8AA karaoke=0.0 lh=1.28 t=0.14..2.92 enter=fade:0.28 exit=fade:0.20
+anim cap1_txt.karaoke 0.0 -> 1.0 t=0.25..2.65 ease=linear
+
+trans t_mid type=zoom_blur t=2.76..3.06
+
+# ==================== ACT 2: EQUALIZER CONSOLE + STATS + KARAOKE (2.88s - 6.0s) ====================
+text a2_h1 "Zero Chromium.\n220 FPS Native." x=540 y=366 size=84 weight=700 fill=linear(90,#FFFFFF,#F472B6) tracking=-2.5 lh=1.08 stagger=word glow=10:#F472B655 t=2.92..6.0 enter=slide_up:0.52
+text a2_sub "纯 Rust 无头视频合成 · 单文件 2.4 MiB 交付" x=540 y=528 size=27 weight=400 fill=#E2E8F0 stagger=mask t=3.18..6.0 enter=fade:0.42
+
+# Dual Frosted Stat Cards
+rect stat_l x=316 y=724 w=416 h=196 r=28 fill=#0C1326D4 stroke=#818CF858:1.5 backdrop_blur=22 shadow=0:18:46:#00000099 t=3.02..6.0 enter=slide_up:0.50
+text stat_l_v "1.01 MiB" x=316 y=698 size=54 weight=700 fill=#FFFFFF tracking=-1.5 tabular=true t=3.10..6.0 enter=fade:0.35
+text stat_l_l "PURE CPU LITE TIER" x=316 y=766 size=17 weight=600 fill=#A5B4FC mono=true tracking=1.4 t=3.16..6.0 enter=fade:0.35
+
+rect stat_r x=764 y=724 w=416 h=196 r=28 fill=#0E1832D8 stroke=#38BDF866:1.6 backdrop_blur=22 shadow=0:18:46:#00000099 t=3.12..6.0 enter=slide_up:0.50
+text stat_r_v "HEVC · GIF" x=764 y=698 size=50 weight=700 fill=linear(90,#FFFFFF,#7DD3FC) tracking=-1.2 t=3.20..6.0 enter=fade:0.35
+text stat_r_l "PRO MULTI-FORMAT" x=764 y=766 size=17 weight=600 fill=#38BDF8 mono=true tracking=1.4 t=3.26..6.0 enter=fade:0.35
+
+# Wide Mirrored Equalizer Console
+rect eq_panel x=540 y=1092 w=880 h=376 r=32 fill=#080D1CD4 stroke=#A855F750:1.5 backdrop_blur=24 shadow=0:24:60:#000000AA t=3.05..6.0 enter=scale_pop:0.50
+text eq_lbl "SPECTRUM ANALYZER · 1024-PT RADIX-2 FFT" x=540 y=946 size=16 weight=600 fill=#C4B5FD mono=true tracking=1.8 t=3.15..6.0 enter=fade:0.40
+audio_viz eq_bars style=bars x=540 y=1118 w=800 h=276 bars=34 fill=linear(90,#38BDF8,#818CF8,#F472B6) mirror=true gain=2.0 t=3.12..6.0 enter=fade:0.35
+
+# Word-by-Word Glowing Karaoke Caption Card (Act 2)
+rect cap2_card x=540 y=1480 w=880 h=188 r=32 fill=#090E1ECC stroke=#F472B648:1.5 backdrop_blur=24 shadow=0:20:54:#00000099 t=3.08..6.0 enter=slide_up:0.50
+text cap2_txt "Ship Shorts, Reels & 4K\nfrom one compact DSL" x=540 y=1482 size=40 weight=700 fill=#94A3B8 highlight=#F472B6 glow=12:#F472B6AA karaoke=0.0 lh=1.28 t=3.14..6.0 enter=fade:0.30
+anim cap2_txt.karaoke 0.0 -> 1.0 t=3.24..5.60 ease=linear
+
+# Persistent Footer Command Badge (well inside 9:16 title-safe zone)
+text footer_cmd "kyne render short.kyne --codec hevc" x=540 y=1700 size=22 weight=600 fill=#CBD5E1 mono=true tracking=0.4 t=0.0..6.0 enter=fade:0.30
+
+# ==================== 48KHZ AUDIO-REACTIVE SOUNDTRACK ====================
+audio pad_bed synth=pad freq=110 t=0.0 dur=6.0 vol=-13db fade=0.15:0.18 lowpass=2400
+audio bass_pulse1 synth=pulse freq=110 t=0.0 dur=2.85 vol=-10db fade=0.05:0.15
+audio arp_act1 synth=arp freq=220 t=0.0 dur=2.85 vol=-10db fade=0.05:0.15
+audio sparkle1 synth=arp freq=880 t=0.0 dur=2.85 vol=-13db fade=0.05:0.15
+audio hit_open synth=sub_hit freq=58 t=0.12 vol=-5db
+audio hit_mid1 synth=sub_hit freq=64 t=1.45 vol=-6db
+audio riser_mid synth=riser freq=180 t=2.35 dur=0.58 vol=-10db
+audio sw_mid synth=whoosh t=2.72 dur=0.42 vol=-8db
+audio hit_drop synth=sub_hit freq=52 t=2.92 vol=-4db
+audio bass_pulse2 synth=pulse freq=130.81 t=2.92 dur=3.08 vol=-9db fade=0.05:0.15
+audio arp_act2 synth=arp freq=261.63 t=2.92 dur=3.08 vol=-9db fade=0.05:0.15
+audio sparkle2 synth=arp freq=1046.5 t=2.92 dur=3.08 vol=-12db fade=0.05:0.15
+audio hit_peak synth=sub_hit freq=58 t=4.35 vol=-5db
+audio chime_end synth=chime freq=1568.0 t=5.05 dur=0.95 vol=-10db
