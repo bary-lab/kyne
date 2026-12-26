@@ -3,8 +3,10 @@
 .DS_Store
 benchmarks/.venv
 benchmarks/node_modules
+benchmarks/out/
 benchmarks/remotion-bench/node_modules
 benchmarks/remotion-bench/.remotion
+benchmarks/remotion-bench/package-lock.json
 examples/assets/bary_chronometer_seq/
 examples/out/
 *.tmp

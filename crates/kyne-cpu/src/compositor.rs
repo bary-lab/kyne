@@ -92,6 +92,40 @@ pub fn render_frames_parallel(scene: &Scene, frame_indices: &[u32]) -> Vec<Frame
     chunks_out.into_iter().flatten().collect()
 }
 
+/// Render a batch of frames in parallel straight to compact sRGB RGBA8 bytes (4x smaller RAM
+/// footprint than holding HDR `FrameBuffer`s across threads!).
+pub fn render_frames_rgba8_parallel(scene: &Scene, frame_indices: &[u32]) -> Vec<Vec<u8>> {
+    if frame_indices.len() <= 1 {
+        return frame_indices
+            .iter()
+            .map(|&i| render_frame(scene, i).to_rgba8_bytes())
+            .collect();
+    }
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(frame_indices.len());
+    let chunk_size = frame_indices.len().div_ceil(threads);
+    let mut chunks_out: Vec<Vec<Vec<u8>>> = Vec::with_capacity(threads);
+
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for chunk in frame_indices.chunks(chunk_size) {
+            handles.push(s.spawn(move || {
+                chunk
+                    .iter()
+                    .map(|&fi| render_frame(scene, fi).to_rgba8_bytes())
+                    .collect::<Vec<_>>()
+            }));
+        }
+        for h in handles {
+            chunks_out.push(h.join().unwrap_or_default());
+        }
+    });
+
+    chunks_out.into_iter().flatten().collect()
+}
+
 pub fn render_single_layer_into(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
     render_evaluated_layer(fb, ev, t);
 }
@@ -462,27 +496,62 @@ fn apply_backdrop_blur_rect(
     }
     let rw = (x1 - x0 + 1) as u32;
     let rh = (y1 - y0 + 1) as u32;
-    let mut patch = FrameBuffer::new(rw, rh);
-    for py in 0..rh {
-        let src_y = (y0 as u32 + py) as usize;
-        let src_start = src_y * fb.width as usize + x0 as usize;
-        let dst_start = (py * rw) as usize;
-        patch.pixels[dst_start..dst_start + rw as usize]
-            .copy_from_slice(&fb.pixels[src_start..src_start + rw as usize]);
+    // Quarter-res frosted glass blur (64x fewer ALU ops & 16x less RAM, matches GPU shader!)
+    let qw = rw.div_ceil(4).max(1);
+    let qh = rh.div_ceil(4).max(1);
+    let mut patch = FrameBuffer::new(qw, qh);
+    let fb_w = fb.width as usize;
+    for qy in 0..qh as usize {
+        let by = qy * 4;
+        for qx in 0..qw as usize {
+            let bx = qx * 4;
+            let mut sr = 0.0f32;
+            let mut sg = 0.0f32;
+            let mut sb = 0.0f32;
+            let mut sa = 0.0f32;
+            let mut cnt = 0.0f32;
+            for dy in 0..4usize {
+                let py = by + dy;
+                if py >= rh as usize {
+                    break;
+                }
+                let src_row = &fb.pixels[(y0 as usize + py) * fb_w..];
+                for dx in 0..4usize {
+                    let px = bx + dx;
+                    if px >= rw as usize {
+                        break;
+                    }
+                    let c = src_row[x0 as usize + px];
+                    sr += c.r;
+                    sg += c.g;
+                    sb += c.b;
+                    sa += c.a;
+                    cnt += 1.0;
+                }
+            }
+            if cnt > 0.0 {
+                let inv_c = 1.0 / cnt;
+                patch.pixels[qy * qw as usize + qx] =
+                    kyne_core::LinearRgba::new(sr * inv_c, sg * inv_c, sb * inv_c, sa * inv_c);
+            }
+        }
     }
-    blur_framebuffer(&mut patch, blur_radius);
+    blur_framebuffer(&mut patch, (blur_radius * 0.30).clamp(1.25, 16.0));
 
     let r = radius.clamp(0.0, hw.min(hh));
     let px_scale = xform.approx_scale();
+    let inv_rw = 1.0 / rw.max(1) as f32;
+    let inv_rh = 1.0 / rh.max(1) as f32;
     for py in y0..=y1 {
+        let v = ((py - y0) as f32 + 0.5) * inv_rh;
         for px in x0..=x1 {
             let (lx, ly) = inv.transform_point(px as f32 + 0.5, py as f32 + 0.5);
             let d = sd_rounded_box(lx, ly, hw, hh, r) * px_scale;
             let cov = (0.5 - d).clamp(0.0, 1.0) * opacity;
             if cov > 1e-3 {
-                let p_idx = ((py - y0) as usize) * (rw as usize) + ((px - x0) as usize);
-                let blurred = patch.pixels[p_idx];
-                let d_idx = (py as usize) * (fb.width as usize) + (px as usize);
+                let u = ((px - x0) as f32 + 0.5) * inv_rw;
+                let blurred = patch.sample_bilinear(u, v);
+                let d_idx = (py as usize) * fb_w + (px as usize);
                 fb.pixels[d_idx] = fb.pixels[d_idx].lerp(blurred, cov);
             }
         }

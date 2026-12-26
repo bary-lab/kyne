@@ -257,7 +257,7 @@ fn draw_bar_race(
     }
 
     // Smooth continuous rank positions (pure functional pairwise sigmoid -> butter-smooth overtakes!)
-    let temp = (max_val * 0.032).max(0.5);
+    let temp = (max_val * 0.014).max(0.25);
     let slot_h = plot_h / n.max(1) as f32;
     let bar_h = (slot_h * 0.62).clamp(18.0, 56.0);
     let bar_r = (bar_h * 0.28).min(14.0);

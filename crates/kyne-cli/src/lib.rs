@@ -4,6 +4,7 @@ use kyne_audio::mix_scene_audio;
 use kyne_core::{KYNE_SPEC, Rgba8, Scene, parse_scene, serialize_scene};
 use kyne_cpu::{
     FrameBuffer, evaluate_and_autofix, list_sequence_frames, render_frame, render_frames_parallel,
+    render_frames_rgba8_parallel,
 };
 use kyne_encode::{EncoderBackend, Mp4StreamEncoder, available_encoders};
 use std::path::{Path, PathBuf};
@@ -225,10 +226,10 @@ pub fn render_scene_to_path(
         }
 
         let batch_size = std::thread::available_parallelism()
-            .map(|n| n.get() * 2)
-            .unwrap_or(8)
-            .clamp(4, 24);
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(batch_size);
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .clamp(4, 10);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
         let enc_handle = std::thread::spawn(move || -> Result<(), String> {
             while let Ok(rgba) = rx.recv() {
                 enc.push_rgba8_frame(&rgba)?;
@@ -239,9 +240,9 @@ pub fn render_scene_to_path(
         while start < total {
             let end = (start + batch_size as u32).min(total);
             let indices: Vec<u32> = (start..end).collect();
-            let frames = render_frames_parallel(scene, &indices);
-            for fb in frames {
-                tx.send(fb.to_rgba8_bytes())
+            let frames = render_frames_rgba8_parallel(scene, &indices);
+            for rgba in frames {
+                tx.send(rgba)
                     .map_err(|_| "encoder channel closed".to_string())?;
             }
             start = end;

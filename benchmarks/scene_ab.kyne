@@ -1,0 +1,30 @@
+# Fair Same-Machine A/B Benchmark Scene (1920x1080 @ 60fps, 3.0s = 180 frames)
+canvas 1920x1080 @60 dur=3.0 bg=radial(#0F172A,#04060C)
+grade aces exp=1.05 contrast=1.04 sat=1.06 vig=0.18 bloom=0.22:0.78:1.4
+
+# Ambient studio light washes
+circle glow_l x=480 y=320 r=520 fill=radial(#6366F144,#04060C00) blend=screen
+circle glow_r x=1440 y=760 r=520 fill=radial(#0EA5E938,#04060C00) blend=screen
+anim glow_l.x 480 -> 920 t=0..3 ease=in_out_sine
+anim glow_r.x 1440 -> 1040 t=0..3 ease=in_out_sine
+
+# Centered dark frosted glass card with smooth spring/ease entry
+rect card x=960 y=540 w=1220 h=520 r=32 fill=#0B1124D8 stroke=#818CF866:1.8 backdrop_blur=16 shadow=0:24:60:#000000AA enter=scale_pop:0.55
+
+# Top status pill
+rect pill x=960 y=365 w=420 h=44 r=22 fill=#6366F128 stroke=#818CF888:1.2 enter=fade:0.45
+text pill_txt "SAME-MACHINE 1080P60 A/B BENCH" x=960 y=365 size=16 weight=600 fill=#C7D2FE tracking=1.4 mono=true enter=fade:0.45
+
+# Hero headline + subtitle
+text title "Programmatic Video at 60fps" x=960 y=488 size=74 weight=700 fill=linear(90,#FFFFFF,#C7D2FE) tracking=-2.0 enter=slide_up:0.55
+text sub "Pure Rust · Metal GPU · Zero Chromium / Node / Python" x=960 y=576 size=28 weight=500 fill=#94A3B8 enter=fade:0.60
+
+# Animated progress bar track & sweeping fill (0% -> 100% over 3.0s)
+rect bar_bg x=960 y=682 w=940 h=18 r=9 fill=#1E293BFF
+rect bar_fill x=490 y=682 w=940 h=18 r=9 fill=linear(0,#6366F1,#38BDF8)
+anim bar_fill.sx 0.02 -> 1.00 t=0..3 ease=linear
+anim bar_fill.x 499 -> 960 t=0..3 ease=linear
+
+# Synchronized 48kHz stereo audio track (3.0s pad + chime)
+audio bed synth=pad freq=130.81 t=0.0 dur=3.0 vol=-15db fade=0.25:0.45 lowpass=1400
+audio chime synth=chime freq=523.25 t=0.3 dur=1.2 vol=-11db
