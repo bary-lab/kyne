@@ -537,3 +537,21 @@
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.01 MiB` (`1,059,168 B`)**, **`kyne` = `2.41 MiB` (`2,528,064 B`)** (< +120 B overhead!).
   - Visual Inspection (`read_file` on `v210_reframe_9x16.png` — Showcase 05 auto-reframed `16:9 -> 9:16` in `186.8 ms`): full-bleed 3D perspective floor grid fills the entire vertical frame seamlessly with zero black bars and zero text clipping.
 - **Next-Round Plan (`v2.11.0`)**: Re-run the full fair **same-machine 6-engine A/B benchmark suite** (`benchmarks/run_ab_suite.py`) capturing our massive `v2.1–v2.2` speedups (`kyne-lite` zero-GPU CPU jumping from `27.4 -> 44+ fps` and `kyne` GPU triple-buffered zero-alloc NV12!), benchmark all **5 commercial flagships** (H.264, HEVC, GIF89a), re-render & visually inspect `docs/assets/ab_benchmark_charts.png` and `docs/assets/ab_visual_comparison.png`, and update [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md)!
+
+---
+
+## `v2.11.0` — Refreshed Apple M5 6-Engine A/B Benchmarks (`26.2×` GPU / `6.12×` Zero-GPU vs Remotion!) & All-5 Flagship Telemetry
+- **Changes**:
+  - Re-ran the full fair same-machine 6-engine A/B harness (`benchmarks/run_ab_suite.py`) on Apple M5 capturing the full `v2.1–v2.10` optimization gains across `kyne` (Metal GPU), `kyne-lite` (Pure CPU), FFmpeg (HW VT & `libx264`), MoviePy 2.1, and Remotion 4 (Node + Chromium).
+  - Benchmarked all **5 commercial 60fps 360-frame flagships** across H.264 MP4, native VideoToolbox HEVC/H.265 (`hvc1`/`hvcC`) MP4, and pure GPU (`kyne bench`).
+  - Re-extracted actual decoded `t=1.50s` MP4 frames via `AVAssetImageGenerator`, re-rendered [`docs/assets/ab_benchmark_charts.png`](./docs/assets/ab_benchmark_charts.png) and [`docs/assets/ab_visual_comparison.png`](./docs/assets/ab_visual_comparison.png) using `kyne` itself, visually audited BOTH via `read_file`, and published updated [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md).
+- **Verified Same-Machine Apple M5 Highlights**:
+  - **`kyne` (Metal GPU, `2.41 MiB`)**: **`0.816 s` (`220.6 fps`)**, `224.5 MB` RSS, `121.6 ms` cold start — **`26.2×` faster**, **`11.9×` less RAM**, **`17.7×` faster cold start**, and **`379.5×` smaller** than **Remotion 4** (`21.350 s / 8.4 fps / 2,681 MB RSS / 915 MiB`)!
+  - **`kyne-lite` (Pure CPU, `1.01 MiB`)**: jumped from `27.4 fps` -> **`51.6 fps` (`3.487 s`)**, `575.1 MB` RSS, `161.5 ms` cold start — **`6.12×` faster**, **`4.66×` less RAM**, **`13.3×` faster cold start**, and **`906×` smaller** than Remotion 4 with **zero GPU**!
+  - **All 5 Flagship 360-Frame 60fps Production Showcases**:
+    - Showcase 01 (`1080p60`): H.264 `155.0 fps` / HEVC **`160.7 fps`** (`6.2 MB`, `-30%`) / pure GPU `163.9 fps`.
+    - Showcase 02 (`1080p60` 3 charts): H.264 `188.7 fps` / HEVC **`191.8 fps`** (`5.1 MB`, `-35%`) / pure GPU **`208.2 fps`**.
+    - Showcase 03 (`1080p60` `bary` 3D): H.264 `161.0 fps` / HEVC **`161.6 fps`** (`7.4 MB`, `-33%`) / pure GPU `181.7 fps`.
+    - Showcase 04 (`1080×1920 @60` Vertical FFT+Karaoke): H.264 **`109.3 fps`** / HEVC `105.2 fps` (`7.7 MB`, `-36%`) / pure GPU `137.4 fps`.
+    - Showcase 05 (`1080p60` Trim-Path Architecture): H.264 `150.3 fps` / HEVC **`151.1 fps`** (`7.4 MB`, `-33%`) / pure GPU `171.3 fps`.
+- **Next-Round Plan (`v2.12.0`)**: Pre-`v3.0.0` Hard-Gate Audit — Mach-O `size -m` segment audit on both tiers (`kyne-lite <= 1.5 MB`, `kyne <= 5.0 MB`), live `kyne eval` (including WCAG 2.1 contrast) + `kyne diff` GPU-vs-CPU parity verification across ALL 5 commercial showcases, and syncing showcase metrics!

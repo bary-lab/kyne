@@ -31,48 +31,48 @@ text t4 "250 fps" x=1010 y=324 size=15 weight=500 fill=#94A3B8 mono=true
 
 # Row 1: Kyne Metal GPU — 220.6 fps -> w = 538px (cx = 400 + 269 = 669)
 text r1_n "Kyne Metal GPU" x=380 y=400 size=22 weight=700 fill=#FFFFFF align=right
-text r1_d "HDR Glass + Bloom · 2.33 MiB" x=380 y=426 size=14 weight=500 fill=#818CF8 align=right mono=true
+text r1_d "HDR Glass + Bloom · 2.41 MiB" x=380 y=426 size=14 weight=500 fill=#818CF8 align=right mono=true
 rect r1_b x=669 y=412 w=538 h=52 r=12 fill=linear(0,#4F46E5,#38BDF8) stroke=#A5B4FC88:1.2
 text r1_v "220.6 fps" x=954 y=412 size=22 weight=700 fill=#FFFFFF align=left mono=true
 
-# Row 2: FFmpeg VT HW — 217.1 fps -> w = 530px (cx = 400 + 265 = 665)
+# Row 2: FFmpeg VT HW — 216.6 fps -> w = 528px (cx = 400 + 264 = 664)
 text r2_n "FFmpeg (HW VT)" x=380 y=514 size=22 weight=600 fill=#E2E8F0 align=right
 text r2_d "Flat drawbox only · 49.7 MiB" x=380 y=540 size=14 weight=500 fill=#64748B align=right mono=true
-rect r2_b x=665 y=526 w=530 h=52 r=12 fill=linear(0,#0284C7,#38BDF8)
-text r2_v "217.1 fps" x=946 y=526 size=22 weight=600 fill=#CBD5E1 align=left mono=true
+rect r2_b x=664 y=526 w=528 h=52 r=12 fill=linear(0,#0284C7,#38BDF8)
+text r2_v "216.6 fps" x=944 y=526 size=22 weight=600 fill=#CBD5E1 align=left mono=true
 
-# Row 3: MoviePy 2.1 — 83.3 fps -> w = 203px (cx = 400 + 101.5 = 501.5)
+# Row 3: MoviePy 2.1 — 88.5 fps -> w = 216px (cx = 400 + 108 = 508)
 text r3_n "MoviePy 2.1" x=380 y=628 size=22 weight=600 fill=#E2E8F0 align=right
 text r3_d "No blur/bloom · 112.7 MiB" x=380 y=654 size=14 weight=500 fill=#64748B align=right mono=true
-rect r3_b x=501.5 y=640 w=203 h=52 r=12 fill=linear(0,#D97706,#FBBF24)
-text r3_v "83.3 fps" x=619 y=640 size=22 weight=600 fill=#FDE68A align=left mono=true
+rect r3_b x=508 y=640 w=216 h=52 r=12 fill=linear(0,#D97706,#FBBF24)
+text r3_v "88.5 fps" x=632 y=640 size=22 weight=600 fill=#FDE68A align=left mono=true
 
-# Row 4: Kyne Lite CPU — 27.4 fps -> w = 67px (cx = 400 + 33.5 = 433.5)
+# Row 4: Kyne Lite CPU — 51.6 fps -> w = 126px (cx = 400 + 63 = 463)
 text r4_n "Kyne Lite (CPU)" x=380 y=742 size=22 weight=700 fill=#A7F3D0 align=right
-text r4_d "Zero-GPU HDR · 0.95 MiB" x=380 y=768 size=14 weight=500 fill=#34D399 align=right mono=true
-rect r4_b x=433.5 y=754 w=67 h=52 r=12 fill=linear(0,#059669,#34D399)
-text r4_v "27.4 fps  (2.9x vs Remotion)" x=483 y=754 size=20 weight=600 fill=#6EE7B7 align=left mono=true
+text r4_d "Zero-GPU HDR · 1.01 MiB" x=380 y=768 size=14 weight=500 fill=#34D399 align=right mono=true
+rect r4_b x=463 y=754 w=126 h=52 r=12 fill=linear(0,#059669,#34D399)
+text r4_v "51.6 fps  (6.1x vs Remotion)" x=542 y=754 size=20 weight=600 fill=#6EE7B7 align=left mono=true
 
-# Row 5: Remotion 4 — 9.5 fps -> w = 24px (cx = 400 + 12 = 412)
+# Row 5: Remotion 4 — 8.4 fps -> w = 21px (cx = 400 + 10.5 = 410.5)
 text r5_n "Remotion 4" x=380 y=856 size=22 weight=600 fill=#E2E8F0 align=right
 text r5_d "Node + Chromium · 915 MiB" x=380 y=882 size=14 weight=500 fill=#F472B6 align=right mono=true
-rect r5_b x=412 y=868 w=24 h=52 r=10 fill=linear(0,#BE185D,#F472B6)
-text r5_v "9.5 fps  (18.97s · 2.6 GB RAM)" x=440 y=868 size=20 weight=600 fill=#F9A8D4 align=left mono=true
+rect r5_b x=410.5 y=868 w=21 h=52 r=10 fill=linear(0,#BE185D,#F472B6)
+text r5_v "8.4 fps  (21.35s · 2.7 GB RAM)" x=438 y=868 size=20 weight=600 fill=#F9A8D4 align=left mono=true
 
 text ch_foot "Note: Kyne & Remotion render full frosted-glass backdrop blur; FFmpeg/MoviePy ran flat baselines without blur or HDR bloom." x=136 y=948 size=14 weight=400 fill=#64748B align=left
 
 # ==================== RIGHT COLUMN: 3 CRISP ADVANTAGE KPI CARDS ====================
 rect k1 x=1515 y=322 w=630 h=240 r=26 fill=#0E162CE8 stroke=#818CF866:1.6 shadow=0:18:46:#000000AA
 text k1_k "VS REMOTION 4 (CHROMIUM GLASS)" x=1515 y=248 size=15 weight=600 fill=#A5B4FC tracking=1.6 mono=true
-text k1_v "23.3x Faster" x=1515 y=318 size=68 weight=700 fill=linear(90,#FFFFFF,#818CF8) tracking=-2.0
-text k1_s "220.6 fps (0.82s)  vs  9.5 fps (18.97s)" x=1515 y=392 size=21 weight=500 fill=#CBD5E1 mono=true
+text k1_v "26.2x Faster" x=1515 y=318 size=68 weight=700 fill=linear(90,#FFFFFF,#818CF8) tracking=-2.0
+text k1_s "220.6 fps (0.82s)  vs  8.4 fps (21.35s)" x=1515 y=392 size=21 weight=500 fill=#CBD5E1 mono=true
 
 rect k2 x=1515 y=586 w=630 h=240 r=26 fill=#0E162CE8 stroke=#38BDF855:1.6 shadow=0:18:46:#000000AA
 text k2_k "PEAK MEMORY FOOTPRINT (RSS)" x=1515 y=512 size=15 weight=600 fill=#7DD3FC tracking=1.6 mono=true
-text k2_v "11.7x Less RAM" x=1515 y=582 size=64 weight=700 fill=linear(90,#FFFFFF,#38BDF8) tracking=-2.0
-text k2_s "222.7 MB Kyne GPU  vs  2,614 MB Remotion" x=1515 y=656 size=20 weight=500 fill=#CBD5E1 mono=true
+text k2_v "11.9x Less RAM" x=1515 y=582 size=64 weight=700 fill=linear(90,#FFFFFF,#38BDF8) tracking=-2.0
+text k2_s "224.5 MB Kyne GPU  vs  2,681 MB Remotion" x=1515 y=656 size=20 weight=500 fill=#CBD5E1 mono=true
 
 rect k3 x=1515 y=850 w=630 h=240 r=26 fill=#0E162CE8 stroke=#34D39955:1.6 shadow=0:18:46:#000000AA
 text k3_k "RUNTIME DISK FOOTPRINT" x=1515 y=776 size=15 weight=600 fill=#6EE7B7 tracking=1.6 mono=true
-text k3_v "393x – 967x Smaller" x=1515 y=846 size=54 weight=700 fill=linear(90,#FFFFFF,#34D399) tracking=-1.8
-text k3_s "0.95 MiB Lite · 2.33 MiB GPU  vs  915 MiB" x=1515 y=920 size=20 weight=500 fill=#CBD5E1 mono=true
+text k3_v "380x – 906x Smaller" x=1515 y=846 size=54 weight=700 fill=linear(90,#FFFFFF,#34D399) tracking=-1.8
+text k3_s "1.01 MiB Lite · 2.41 MiB GPU  vs  915 MiB" x=1515 y=920 size=20 weight=500 fill=#CBD5E1 mono=true

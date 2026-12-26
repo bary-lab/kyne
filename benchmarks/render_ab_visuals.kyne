@@ -16,15 +16,15 @@ image q1_img x=496 y=406 w=876 h=492 r=14 fit=cover src="benchmarks/out/frame_ab
 rect q1_badge x=166 y=184 w=206 h=32 r=16 fill=#4F46E5EE
 text q1_bt "KYNE GPU · WINNER" x=166 y=184 size=13 weight=700 fill=#FFFFFF tracking=1.1 mono=true
 text q1_lbl "Kyne (Metal GPU + VideoToolbox)" x=68 y=664 size=20 weight=700 fill=#F8FAFC align=left
-text q1_stat "0.82s · 220.6 fps · 223 MB RAM · 2.33 MiB" x=924 y=664 size=17 weight=600 fill=#38BDF8 align=right mono=true
+text q1_stat "0.82s · 220.6 fps · 225 MB RAM · 2.41 MiB" x=924 y=664 size=17 weight=600 fill=#38BDF8 align=right mono=true
 
 # ========== QUADRANT 2 (Top-Right): REMOTION 4 (CHROMIUM) ==========
 rect q2_card x=1424 y=428 w=904 h=536 r=22 fill=#0B1122EE stroke=#FFFFFF28:1.5 shadow=0:16:40:#000000AA
 image q2_img x=1424 y=406 w=876 h=492 r=14 fit=cover src="benchmarks/out/frame_ab_remotion.png"
-rect q2_badge x=1112 y=184 w=238 h=32 r=16 fill=#BE185DEE
-text q2_bt "23.3x SLOWER · 393x BIGGER" x=1112 y=184 size=13 weight=700 fill=#FFFFFF tracking=0.8 mono=true
+rect q2_badge x=1112 y=184 w=244 h=32 r=16 fill=#BE185DEE
+text q2_bt "26.2x SLOWER · 380x BIGGER" x=1112 y=184 size=13 weight=700 fill=#FFFFFF tracking=0.8 mono=true
 text q2_lbl "Remotion 4 (Node + Chromium)" x=996 y=664 size=20 weight=700 fill=#E2E8F0 align=left
-text q2_stat "18.97s · 9.5 fps · 2,614 MB RAM · 915 MiB" x=1852 y=664 size=17 weight=600 fill=#F472B6 align=right mono=true
+text q2_stat "21.35s · 8.4 fps · 2,681 MB RAM · 915 MiB" x=1852 y=664 size=17 weight=600 fill=#F472B6 align=right mono=true
 
 # ========== QUADRANT 3 (Bottom-Left): MOVIEPY 2.1 ==========
 rect q3_card x=496 y=986 w=904 h=536 r=22 fill=#0B1122EE stroke=#FFFFFF28:1.5 shadow=0:16:40:#000000AA
@@ -32,7 +32,7 @@ image q3_img x=496 y=964 w=876 h=492 r=14 fit=cover src="benchmarks/out/frame_ab
 rect q3_badge x=188 y=742 w=250 h=32 r=16 fill=#B45309EE
 text q3_bt "NO GLASS BLUR · NO HDR BLOOM" x=188 y=742 size=13 weight=700 fill=#FFFFFF tracking=0.8 mono=true
 text q3_lbl "MoviePy 2.1 (Python + Pillow)" x=68 y=1222 size=20 weight=700 fill=#E2E8F0 align=left
-text q3_stat "2.16s · 83.3 fps · 901 MB RAM · 113 MiB" x=924 y=1222 size=17 weight=600 fill=#FBBF24 align=right mono=true
+text q3_stat "2.03s · 88.5 fps · 876 MB RAM · 113 MiB" x=924 y=1222 size=17 weight=600 fill=#FBBF24 align=right mono=true
 
 # ========== QUADRANT 4 (Bottom-Right): FFMPEG FILTER_COMPLEX ==========
 rect q4_card x=1424 y=986 w=904 h=536 r=22 fill=#0B1122EE stroke=#FFFFFF28:1.5 shadow=0:16:40:#000000AA
@@ -40,4 +40,4 @@ image q4_img x=1424 y=964 w=876 h=492 r=14 fit=cover src="benchmarks/out/frame_a
 rect q4_badge x=1138 y=742 w=292 h=32 r=16 fill=#334155EE
 text q4_bt "FLAT DRAWBOX · NO ROUNDED / GLOW" x=1138 y=742 size=13 weight=700 fill=#E2E8F0 tracking=0.8 mono=true
 text q4_lbl "FFmpeg filter_complex (HW VT)" x=996 y=1222 size=20 weight=700 fill=#E2E8F0 align=left
-text q4_stat "0.83s · 217.1 fps · 116 MB RAM · 49.7 MiB" x=1852 y=1222 size=17 weight=600 fill=#94A3B8 align=right mono=true
+text q4_stat "0.83s · 216.6 fps · 113 MB RAM · 49.7 MiB" x=1852 y=1222 size=17 weight=600 fill=#94A3B8 align=right mono=true
