@@ -1,8 +1,12 @@
+use crate::assets::{list_sequence_frames, load_cached_image};
 use crate::framebuffer::{FrameBuffer, blur_framebuffer};
 use kyne_core::{
-    Affine2D, BlendMode, EvaluatedLayer, Fill, LayerKind, Scene, Shadow, Stroke, evaluate_scene,
+    Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, LayerKind, Scene, Shadow, Stroke,
+    evaluate_scene,
 };
-use kyne_vector::{CoverageMask, TextStyle, layout_text};
+use kyne_vector::{
+    CoverageMask, FillRule, TextStyle, layout_text, parse_svg_source, rasterize_path,
+};
 
 /// Render a single frame at `frame_index`, including shutter-angle temporal motion blur when enabled.
 pub fn render_frame(scene: &Scene, frame_index: u32) -> FrameBuffer {
@@ -211,6 +215,76 @@ fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
                 opacity,
                 layer.blend,
             );
+        }
+        LayerKind::Svg {
+            w,
+            h,
+            source,
+            is_path_only,
+            fill,
+            stroke,
+        } => {
+            draw_svg_layer(
+                fb,
+                xform,
+                *w,
+                *h,
+                source,
+                *is_path_only,
+                fill.as_ref(),
+                *stroke,
+                opacity,
+                layer.blend,
+            );
+        }
+        LayerKind::Image {
+            src,
+            w,
+            h,
+            radius,
+            fit,
+        } => {
+            if let Some(img) = load_cached_image(src) {
+                draw_image_layer(fb, &img, xform, *w, *h, *radius, *fit, layer.shadow, opacity, layer.blend);
+            }
+        }
+        LayerKind::Sequence {
+            dir,
+            pattern,
+            fps,
+            loop_seq,
+            speed,
+            w,
+            h,
+            radius,
+            fit,
+        } => {
+            let frames = list_sequence_frames(dir, pattern.as_deref());
+            if !frames.is_empty() {
+                let local_t = (t - layer.start).max(0.0) * speed.max(0.01);
+                let raw_idx = (local_t * fps.max(1.0)).floor() as usize;
+                let idx = if *loop_seq {
+                    raw_idx % frames.len()
+                } else {
+                    raw_idx.min(frames.len() - 1)
+                };
+                if let Some(p) = frames[idx].to_str()
+                    && let Some(img) = load_cached_image(p)
+                {
+                    draw_image_layer(
+                        fb,
+                        &img,
+                        xform,
+                        *w,
+                        *h,
+                        *radius,
+                        *fit,
+                        layer.shadow,
+                        opacity,
+                        layer.blend,
+                    );
+                }
+            }
         }
         _ => {}
     }
@@ -762,6 +836,139 @@ pub fn blit_framebuffer_xform(
                 if c.a > 1e-4 {
                     fb.blend_pixel(px, py, c, blend);
                 }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_svg_layer(
+    fb: &mut FrameBuffer,
+    xform: Affine2D,
+    w: f32,
+    h: f32,
+    source: &str,
+    is_path_only: bool,
+    fill: Option<&Fill>,
+    stroke: Option<Stroke>,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    let doc = parse_svg_source(source, is_path_only, fill, stroke);
+    if doc.shapes.is_empty() || w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let sx = w / doc.view_w.max(1e-3);
+    let sy = h / doc.view_h.max(1e-3);
+    let scale = sx.min(sy);
+    let draw_w = doc.view_w * scale;
+    let draw_h = doc.view_h * scale;
+    let to_local = Affine2D::translate(-draw_w * 0.5, -draw_h * 0.5)
+        .concat(Affine2D::scale(scale, scale))
+        .concat(Affine2D::translate(-doc.view_x, -doc.view_y));
+    let world_from_svg = xform.concat(to_local);
+    let (gx0, gy0, gx1, gy1) = xform.transform_aabb(-w * 0.5, -h * 0.5, w * 0.5, h * 0.5);
+    let gw = (gx1 - gx0).max(1.0);
+    let gh = (gy1 - gy0).max(1.0);
+
+    for shape in &doc.shapes {
+        let t_path = shape.path.transformed(world_from_svg);
+        let alpha = opacity * shape.opacity;
+        if let Some(ref f) = shape.fill
+            && let Some(mask) = rasterize_path(&t_path, fb.width, fb.height, shape.fill_rule)
+        {
+            blit_mask_with_fill(fb, &mask, mask.x, mask.y, f, gx0, gy0, gw, gh, alpha, blend);
+        }
+        if let Some(st) = shape.stroke {
+            let sw = (st.width * scale * xform.approx_scale()).max(0.5);
+            let outline = t_path.stroke_outline(sw);
+            if let Some(mask) = rasterize_path(&outline, fb.width, fb.height, FillRule::NonZero) {
+                let sfill = Fill::solid(st.color);
+                blit_mask_with_fill(
+                    fb, &mask, mask.x, mask.y, &sfill, gx0, gy0, gw, gh, alpha, blend,
+                );
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_image_layer(
+    fb: &mut FrameBuffer,
+    img: &FrameBuffer,
+    xform: Affine2D,
+    w: f32,
+    h: f32,
+    radius: f32,
+    fit: FitMode,
+    shadow: Option<Shadow>,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    if w <= 0.0 || h <= 0.0 || img.width == 0 || img.height == 0 {
+        return;
+    }
+    if let Some(sh) = shadow {
+        draw_rounded_rect_shadow(fb, xform, w, h, radius, sh, opacity);
+    }
+    let Some(inv) = xform.inverse() else { return };
+    let hw = w * 0.5;
+    let hh = h * 0.5;
+    let r = radius.clamp(0.0, hw.min(hh));
+    let px_scale = xform.approx_scale();
+    let (bx0, by0, bx1, by1) = xform.transform_aabb(-hw, -hh, hw, hh);
+    let x0 = ((bx0 - 2.0).floor() as i32).max(0);
+    let y0 = ((by0 - 2.0).floor() as i32).max(0);
+    let x1 = ((bx1 + 2.0).ceil() as i32).min(fb.width as i32 - 1);
+    let y1 = ((by1 + 2.0).ceil() as i32).min(fb.height as i32 - 1);
+
+    let img_aspect = img.width as f32 / img.height as f32;
+    let box_aspect = w / h;
+    let (u_scale, v_scale) = match fit {
+        FitMode::Stretch => (1.0, 1.0),
+        FitMode::Cover => {
+            if img_aspect > box_aspect {
+                (box_aspect / img_aspect, 1.0)
+            } else {
+                (1.0, img_aspect / box_aspect)
+            }
+        }
+        FitMode::Contain => {
+            if img_aspect > box_aspect {
+                (1.0, img_aspect / box_aspect)
+            } else {
+                (box_aspect / img_aspect, 1.0)
+            }
+        }
+    };
+    let inv_w = 1.0 / w;
+    let inv_h = 1.0 / h;
+
+    for py in y0..=y1 {
+        let fpy = py as f32 + 0.5;
+        for px in x0..=x1 {
+            let (lx, ly) = inv.transform_point(px as f32 + 0.5, fpy);
+            let cov = if r > 0.01 {
+                let d = sd_rounded_box(lx, ly, hw, hh, r) * px_scale;
+                (0.5 - d).clamp(0.0, 1.0)
+            } else if lx.abs() <= hw && ly.abs() <= hh {
+                1.0
+            } else {
+                0.0
+            };
+            if cov <= 1e-4 {
+                continue;
+            }
+            let nu = (lx + hw) * inv_w;
+            let nv = (ly + hh) * inv_h;
+            let u = (nu - 0.5) * u_scale + 0.5;
+            let v = (nv - 0.5) * v_scale + 0.5;
+            if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                continue;
+            }
+            let c = img.sample_bilinear(u, v).scale_alpha(cov * opacity);
+            if c.a > 1e-4 {
+                fb.blend_pixel(px, py, c, blend);
             }
         }
     }

@@ -46,3 +46,16 @@
   - Visual Inspection (`docs/assets/v03_typo_check.png`, rendered 1280×720 in `87.6 ms` CPU): razor-sharp Latin bold gradient headline, crisp PingFang SC CJK mixed layout, clean Menlo mono tracking, frosted glass card with zero haloing.
 - **Next-Round Weaknesses to Eliminate (`v0.4.0`)**:
   - `svg` and `image` layers are not yet rasterized. Need a full SVG parser (`<svg>`, `<path>` complete command grammar M/L/H/V/C/S/Q/T/A/Z, `<rect>`, `<circle>`, `<ellipse>`, `<polygon>`, `<polyline>`, `<line>`, `<g transform>`, `viewBox`) + image layer loading & rounded-mask cover/contain compositing.
+
+---
+
+## `v0.4.0` — Full SVG Vector Engine & Cached Image / 3D Frame Sequence Loader
+- **Changes**:
+  - Built zero-dependency SVG document & path parser (`kyne-vector::svg`) covering the complete SVG `d` command grammar (`M/L/H/V/C/S/Q/T/A/Z`, absolute & relative, exact W3C F.6.5–F.6.6 elliptical arc conversion), `<svg viewBox>`, nested `<g transform>`, `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polygon>`, `<polyline>`, `fill-rule="evenodd"`, and stroke expansion.
+  - Added cached PNG image loader & natural-sorted frame sequence reader (`kyne-cpu::assets`) ready for `bary` 3D frame sequences, with `cover`/`contain`/`stretch` fit modes and rounded-rect SDF clipping.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **15/15 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Size (`release-lite` arm64): **`kyne-lite` = `800 KiB` (`819,440 B`)** (budget `<= 1.5 MB`).
+- **Next-Round Weaknesses to Eliminate (`v0.5.0`)**:
+  - No audio mixing or synthesis yet. Need multi-track 48kHz stereo DSP engine (`kyne-audio`), procedural motion-design sound effects (`sub_hit`, `whoosh`, `chime`, `click`, `pad`, `pulse`, `riser`, `arp`), WAV read/write, Biquad EQ filters, soft limiter, and RMS/peak/silence/sync metering.
