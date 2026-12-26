@@ -1,0 +1,336 @@
+use kyne_audio::mix_scene_audio;
+use kyne_core::{KYNE_SPEC, parse_scene};
+use kyne_cpu::{evaluate_and_autofix, render_frame};
+use kyne_encode::{EncoderBackend, Mp4StreamEncoder};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+
+#[test]
+fn chaos_malformed_and_adversarial_dsl_never_panics() {
+    let bad_inputs = [
+        "",
+        "   \n# just comments\n   ",
+        "unknown_cmd foo bar",
+        "rect card x=NaN y=inf w=100 h=100",
+        "canvas 320x180 @60 dur=NaN",
+        "canvas 320x180 @60 dur=inf",
+        "text broken \"unterminated string",
+        "let broken_var_no_equals",
+        "anim missing_arrow 0 100 t=0..1",
+        "anim bad_range a.x 0 -> 100 t=NaN..inf",
+        "{ \"not valid json",
+        "{\"canvas\":{\"width\":0,\"height\":999999,\"fps\":0,\"duration\":-99.0}}",
+    ];
+
+    for raw in bad_inputs {
+        if let Ok(scene) = parse_scene(raw) {
+            // Even when parsed (e.g. empty/comment-only or clamped JSON), rendering & eval must never panic!
+            let fb = render_frame(&scene, 0);
+            assert!(fb.width >= 16 && fb.height >= 16);
+            let _ = evaluate_and_autofix(&scene, true);
+        }
+    }
+
+    // Extreme geometry, malformed SVG, missing external assets, extreme audio frequencies
+    let extreme = parse_scene(
+        r#"
+        canvas 0x0 @0 dur=-5 bg=#111827
+        rect zero_box x=-9999 y=9999 w=0 h=0 r=999 fill=#FFFFFF stroke=#FF0000:0
+        circle zero_c x=160 y=90 r=0 fill=#38BDF8
+        circle huge_arc x=160 y=90 r=40 arc=720 fill=#38BDF8
+        svg bad_svg x=160 y=90 w=120 h=120 src="<svg viewBox='0 0 0 0'><path d='M NaN 10 A 0 0 0 1 1 50 50 Z Q 10' fill='#FFF'/></svg>"
+        image missing_img x=160 y=90 w=100 h=100 src="/nonexistent/path/does_not_exist.png"
+        seq missing_seq x=160 y=90 w=100 h=100 dir="/nonexistent/dir/xyz"
+        audio bad_wav src="/nonexistent/audio.wav" t=0 dur=0.5
+        audio low_freq synth=pad freq=0.001 t=0 dur=0.3 vol=-12db
+        audio hi_freq synth=chime freq=999999 t=0 dur=0.3 vol=24db
+        "#,
+    )
+    .expect("extreme clamped scene should parse cleanly");
+
+    let fb = render_frame(&extreme, 0);
+    assert_eq!(fb.width, 16);
+    assert_eq!(fb.height, 16);
+    let mix = mix_scene_audio(&extreme);
+    assert!(!mix.samples.is_empty());
+    assert!(mix.samples.iter().all(|s| s.is_finite()));
+}
+
+#[test]
+fn chaos_cyclic_parent_chains_and_500_layer_stress() {
+    let mut script = String::from("canvas 320x180 @30 dur=1.0 bg=#090D16\n");
+    // Cyclic & orphaned parent links
+    script.push_str("rect cyc_a x=100 y=90 w=40 h=40 parent=cyc_c fill=#6366F1\n");
+    script.push_str("rect cyc_b x=20 y=10 w=30 h=30 parent=cyc_a fill=#38BDF8\n");
+    script.push_str("rect cyc_c x=10 y=20 w=20 h=20 parent=cyc_b fill=#34D399\n");
+    script.push_str("rect self_p x=160 y=90 w=30 h=30 parent=self_p fill=#F59E0B\n");
+    script.push_str("rect orphan x=200 y=90 w=30 h=30 parent=missing_node fill=#EC4899\n");
+    // 500 layered primitives stress test
+    for i in 0..500 {
+        let x = (i * 19) % 300 + 10;
+        let y = (i * 13) % 160 + 10;
+        script.push_str(&format!(
+            "rect l_{i} x={x} y={y} w=14 h=10 r=3 fill=#818CF833\n"
+        ));
+    }
+    let scene = parse_scene(&script).expect("500-layer cyclic scene parses");
+    assert_eq!(scene.layers.len(), 505);
+    let fb = render_frame(&scene, 15);
+    let rgba = fb.to_rgba8_bytes();
+    assert_eq!(rgba.len(), 320 * 180 * 4);
+}
+
+#[test]
+fn chaos_extreme_unicode_cjk_and_zero_font_sizes() {
+    let scene = parse_scene(
+        r#"
+        canvas 640x360 @30 dur=1.0 bg=#0B1120
+        text t_empty "" x=320 y=60 size=24 fill=#FFFFFF
+        text t_tiny "Micro" x=320 y=100 size=0 weight=0 fill=#FFFFFF
+        text t_cjk_mix "Kyne 引擎 · 日本語テスト · 한국어 · Café naïve — 100% 纯 Rust!" x=320 y=180 size=28 weight=9999 max_width=520 fill=#F8FAFC
+        text t_long_word "SUPERLONGUNBROKENIDENTIFIERWITHOUTANYSPACESATALL1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ" x=320 y=280 size=22 max_width=240 fill=#93C5FD
+        "#,
+    )
+    .expect("unicode chaos scene parses");
+    let fb = render_frame(&scene, 0);
+    let lit = fb
+        .to_rgba8_bytes()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] > 80 || px[1] > 80 || px[2] > 80)
+        .count();
+    assert!(lit > 400, "expected rendered multilingual glyphs, got {lit}");
+}
+
+#[test]
+fn chaos_eval_autofix_converges_deterministically_on_all_defects() {
+    let broken_scenes = [
+        // 1. Black frame
+        r#"
+        canvas 640x360 @30 dur=2.0 bg=#000000
+        rect invisible x=320 y=180 w=200 h=100 fill=#FFFFFF opacity=0.0
+        audio bed synth=pad freq=220 t=0 dur=2.0 vol=-12db
+        "#,
+        // 2. Silent audio + A/V drift
+        r#"
+        canvas 640x360 @30 dur=3.0 bg=#1E293B
+        text ok "Healthy Frame" x=320 y=180 size=40 fill=#FFFFFF
+        audio silent synth=pad freq=220 t=0 dur=0.5 vol=-80db
+        "#,
+        // 3. Text clipping, safe-area overflow, pill overflow & text overlap
+        r#"
+        canvas 640x360 @30 dur=2.0 bg=#0F172A
+        rect tight_pill x=320 y=90 w=120 h=36 r=18 fill=#6366F144 stroke=#818CF8:1
+        text pill_lbl "THIS TEXT IS WAY TOO WIDE FOR THE PILL" x=320 y=90 size=20 fill=#FFFFFF
+        text clip_edge "CLIPPED OFF LEFT EDGE TEXT" x=10 y=180 size=44 align=center fill=#FFFFFF
+        text overlap_a "Overlapping Heading Line A" x=320 y=240 size=36 fill=#FFFFFF
+        text overlap_b "Overlapping Heading Line B" x=320 y=244 size=36 fill=#CBD5E1
+        audio bed synth=pad freq=220 t=0 dur=2.0 vol=-12db
+        "#,
+        // 4. Severe overexposure
+        r#"
+        canvas 640x360 @30 dur=2.0 bg=#FFFFFF
+        grade none exp=4.8 contrast=1.5
+        rect glare x=320 y=180 w=640 h=360 fill=#FFFFFF
+        audio bed synth=pad freq=220 t=0 dur=2.0 vol=-12db
+        "#,
+    ];
+
+    for (idx, script) in broken_scenes.iter().enumerate() {
+        let scene = parse_scene(script).expect("defective scene parses");
+        let (before, _) = evaluate_and_autofix(&scene, false);
+        assert!(
+            !before.passed,
+            "broken scene #{idx} should fail initial eval"
+        );
+        let (after, fixed) = evaluate_and_autofix(&scene, true);
+        assert!(
+            !after.fixes_applied.is_empty(),
+            "broken scene #{idx} should report deterministic fixes"
+        );
+        assert!(
+            after.issues.len() < before.issues.len() || after.passed,
+            "autofix on scene #{idx} did not converge: before={:?}, after={:?}",
+            before.issues,
+            after.issues
+        );
+        let (verify, _) = evaluate_and_autofix(&fixed, false);
+        assert_eq!(verify.issues.len(), after.issues.len());
+    }
+}
+
+#[test]
+fn chaos_odd_canvas_dimensions_and_faststart_mp4() {
+    let tmp_dir = std::env::temp_dir().join("kyne_chaos_mp4");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let out_mp4 = tmp_dir.join("odd_dim.mp4");
+
+    // Odd dimensions (322x182 — not divisible by 4 or 16!)
+    let scene = parse_scene(
+        r#"
+        canvas 322x182 @30 dur=0.4 bg=linear(45,#1E1B4B,#0F172A)
+        rect card x=161 y=91 w=200 h=90 r=16 fill=#6366F1CC stroke=#FFFFFF44:1.5
+        text hi "Odd Dim MP4" x=161 y=91 size=22 weight=700 fill=#FFFFFF
+        audio chime synth=chime freq=523.25 t=0 dur=0.4 vol=-10db
+        "#,
+    )
+    .expect("odd-dim scene parses");
+
+    let audio = mix_scene_audio(&scene);
+    let mut enc = Mp4StreamEncoder::open(&out_mp4, 322, 182, 30, Some(audio), EncoderBackend::Auto)
+        .expect("open native MP4 encoder on odd dimensions");
+    for fi in 0..scene.total_frames() {
+        let fb = render_frame(&scene, fi);
+        enc.push_rgba8_frame(&fb.to_rgba8_bytes())
+            .expect("push frame");
+    }
+    enc.finish().expect("finish MP4");
+
+    let bytes = std::fs::read(&out_mp4).expect("read MP4");
+    assert!(bytes.len() > 2048, "MP4 too small: {} bytes", bytes.len());
+    // Verify ISO-BMFF FastStart: `ftyp` at 4..8 and `moov` BEFORE `mdat`
+    assert_eq!(&bytes[4..8], b"ftyp");
+    let moov_pos = bytes
+        .windows(4)
+        .position(|w| w == b"moov")
+        .expect("moov box present");
+    let mdat_pos = bytes
+        .windows(4)
+        .position(|w| w == b"mdat")
+        .expect("mdat box present");
+    assert!(
+        moov_pos < mdat_pos,
+        "FastStart violated: moov ({moov_pos}) should precede mdat ({mdat_pos})"
+    );
+    let _ = std::fs::remove_file(&out_mp4);
+}
+
+#[test]
+fn chaos_mcp_stdio_fuzzing_end_to_end() {
+    let bin = env!("CARGO_BIN_EXE_kyne-lite");
+    let mut child = Command::new(bin)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn kyne-lite mcp");
+
+    let mut stdin = child.stdin.take().expect("mcp stdin");
+    let stdout = child.stdout.take().expect("mcp stdout");
+    let mut reader = BufReader::new(stdout);
+
+    fn send_and_read(
+        stdin: &mut std::process::ChildStdin,
+        reader: &mut BufReader<std::process::ChildStdout>,
+        line: &str,
+    ) -> serde_json::Value {
+        writeln!(stdin, "{line}").expect("write mcp line");
+        stdin.flush().expect("flush mcp stdin");
+        let mut resp = String::new();
+        reader.read_line(&mut resp).expect("read mcp response");
+        serde_json::from_str(&resp).expect("valid JSON-RPC response")
+    }
+
+    // 1. Malformed JSON garbage must return JSON-RPC parse error (-32700) without crashing server
+    let err_parse = send_and_read(&mut stdin, &mut reader, "{definitely not json!!!");
+    assert!(err_parse.get("error").is_some(), "expected JSON-RPC error");
+
+    // 2. Unknown method returns error cleanly
+    let err_method = send_and_read(
+        &mut stdin,
+        &mut reader,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/nonexistent"}"#,
+    );
+    assert!(err_method.get("error").is_some());
+
+    // 3. Valid initialize
+    let init = send_and_read(
+        &mut stdin,
+        &mut reader,
+        r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}"#,
+    );
+    assert!(init["result"]["serverInfo"]["name"].is_string());
+
+    // 4. Notification without id produces NO response (verify by following with tools/list id=4)
+    writeln!(stdin, r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#).unwrap();
+    let list = send_and_read(
+        &mut stdin,
+        &mut reader,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#,
+    );
+    assert_eq!(list["id"], 4);
+    let tools = list["result"]["tools"].as_array().expect("tools array");
+    assert_eq!(tools.len(), 5, "Slim MCP must expose exactly 5 tools");
+
+    // 5. Call kyne_spec & verify spec matches KYNE_SPEC
+    let spec_resp = send_and_read(
+        &mut stdin,
+        &mut reader,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"kyne_spec","arguments":{}}}"#,
+    );
+    let spec_txt = spec_resp["result"]["content"][0]["text"]
+        .as_str()
+        .expect("spec text");
+    assert_eq!(spec_txt, KYNE_SPEC);
+
+    // 6. Call kyne_eval with broken DSL -> graceful error flag, server survives!
+    let bad_eval = send_and_read(
+        &mut stdin,
+        &mut reader,
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"kyne_eval","arguments":{"script":"bad_directive 123"}}}"#,
+    );
+    assert!(
+        bad_eval.get("error").is_some() || bad_eval["result"]["isError"] == true,
+        "broken DSL must report error cleanly: {bad_eval}"
+    );
+
+    // 7. Call kyne_eval with autofix on valid defective scene -> server still alive & returns report!
+    let good_eval = send_and_read(
+        &mut stdin,
+        &mut reader,
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"kyne_eval","arguments":{"script":"canvas 320x180 @30 dur=1.0 bg=#000000\nrect r x=160 y=90 w=80 h=40 fill=#FFFFFF opacity=0","autofix":true}}}"#,
+    );
+    assert_eq!(good_eval["id"], 7);
+    assert!(good_eval["result"]["content"][0]["text"].is_string());
+
+    // 8. Close stdin -> server exits 0 cleanly
+    drop(stdin);
+    let status = child.wait().expect("wait mcp child");
+    assert!(status.success(), "MCP server did not exit cleanly: {status}");
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn cross_tier_cpu_vs_gpu_visual_parity() {
+    let scene = parse_scene(
+        r#"
+        canvas 640x360 @60 dur=1.0 bg=radial(#1E293B,#06080E)
+        grade aces exp=1.05 contrast=1.04 sat=1.05 vig=0.15 bloom=0.20:0.80:1.2
+        circle glow x=180 y=120 r=180 fill=radial(#6366F155,#06080E00) blend=screen
+        rect card x=320 y=180 w=380 h=180 r=24 fill=#111827CC stroke=#FFFFFF33:1.5 shadow=0:12:28:#000000AA
+        text title "Kyne Parity · 中英混排" x=320 y=165 size=30 weight=700 fill=#F8FAFC
+        svg icon x=320 y=220 w=36 h=36 src="<svg viewBox='0 0 32 32'><circle cx='16' cy='16' r='12' fill='#38BDF8'/></svg>"
+        "#,
+    )
+    .expect("parity scene parses");
+
+    let cpu_rgba = render_frame(&scene, 0).to_rgba8_bytes();
+    let mut gpu = kyne_gpu::GpuRenderer::new(640, 360).expect("GPU available");
+    let gpu_rgba = gpu.render_frame_rgba8(&scene, 0).expect("GPU render");
+    assert_eq!(cpu_rgba.len(), gpu_rgba.len());
+
+    let mut total_diff = 0u64;
+    let pixels = (640 * 360) as u64;
+    for (c, g) in cpu_rgba.as_chunks::<4>().0.iter().zip(gpu_rgba.as_chunks::<4>().0.iter()) {
+        total_diff += (c[0] as i32 - g[0] as i32).unsigned_abs() as u64;
+        total_diff += (c[1] as i32 - g[1] as i32).unsigned_abs() as u64;
+        total_diff += (c[2] as i32 - g[2] as i32).unsigned_abs() as u64;
+    }
+    let mean_channel_diff = total_diff as f64 / (pixels * 3) as f64;
+    assert!(
+        mean_channel_diff < 12.0,
+        "CPU vs GPU parity diverged: mean channel diff = {mean_channel_diff:.2}/255"
+    );
+}

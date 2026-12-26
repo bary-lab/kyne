@@ -25,10 +25,12 @@ impl std::error::Error for ParseError {}
 pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
     let trimmed = input.trim();
     if trimmed.starts_with('{') {
-        return serde_json::from_str::<Scene>(trimmed).map_err(|e| ParseError {
+        let mut scene = serde_json::from_str::<Scene>(trimmed).map_err(|e| ParseError {
             line: 1,
             message: format!("invalid JSON scene: {e}"),
-        });
+        })?;
+        sanitize_scene(&mut scene);
+        return Ok(scene);
     }
 
     let mut scene = Scene::default();
@@ -88,7 +90,37 @@ pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
         }
     }
 
+    sanitize_scene(&mut scene);
     Ok(scene)
+}
+
+fn sanitize_f32(v: f32, default: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() { v.clamp(lo, hi) } else { default }
+}
+
+fn sanitize_scene(scene: &mut Scene) {
+    scene.canvas.width = scene.canvas.width.clamp(16, 7680);
+    scene.canvas.height = scene.canvas.height.clamp(16, 4320);
+    scene.canvas.fps = scene.canvas.fps.clamp(1, 240);
+    scene.canvas.duration = sanitize_f32(scene.canvas.duration, 1.0, 0.05, 3600.0);
+    scene.canvas.shutter_angle = sanitize_f32(scene.canvas.shutter_angle, 0.0, 0.0, 360.0);
+    scene.canvas.motion_samples = scene.canvas.motion_samples.clamp(1, 16);
+    for l in &mut scene.layers {
+        l.opacity = sanitize_f32(l.opacity, 1.0, 0.0, 1.0);
+        l.blur = sanitize_f32(l.blur, 0.0, 0.0, 200.0);
+        l.backdrop_blur = sanitize_f32(l.backdrop_blur, 0.0, 0.0, 200.0);
+        l.transform.x = sanitize_f32(l.transform.x, 0.0, -50_000.0, 50_000.0);
+        l.transform.y = sanitize_f32(l.transform.y, 0.0, -50_000.0, 50_000.0);
+        l.transform.scale_x = sanitize_f32(l.transform.scale_x, 1.0, -100.0, 100.0);
+        l.transform.scale_y = sanitize_f32(l.transform.scale_y, 1.0, -100.0, 100.0);
+        l.transform.rotation_deg = sanitize_f32(l.transform.rotation_deg, 0.0, -36_000.0, 36_000.0);
+    }
+    for a in &mut scene.audio {
+        a.start = sanitize_f32(a.start, 0.0, 0.0, 3600.0);
+        a.duration = a.duration.map(|d| sanitize_f32(d, 0.5, 0.01, 3600.0));
+        a.freq = sanitize_f32(a.freq, 220.0, 20.0, 16_000.0);
+        a.volume_db = sanitize_f32(a.volume_db, -6.0, -96.0, 12.0);
+    }
 }
 
 /// Canonical serialization back to JSON (or readable compact Kyne-Pipe).
@@ -244,9 +276,15 @@ fn parse_kv(tokens: &[String]) -> (Vec<&str>, HashMap<&str, &str>) {
 
 fn f32_kv(kv: &HashMap<&str, &str>, key: &str, default: f32) -> Result<f32, String> {
     match kv.get(key) {
-        Some(v) => v
-            .parse::<f32>()
-            .map_err(|_| format!("invalid number for `{key}={v}`")),
+        Some(v) => {
+            let parsed = v
+                .parse::<f32>()
+                .map_err(|_| format!("invalid number for `{key}={v}`"))?;
+            if !parsed.is_finite() {
+                return Err(format!("non-finite number for `{key}={v}`"));
+            }
+            Ok(parsed)
+        }
         None => Ok(default),
     }
 }
@@ -257,6 +295,9 @@ fn parse_range(raw: &str) -> Result<(f32, f32), String> {
         .ok_or_else(|| format!("expected range `start..end`, got `{raw}`"))?;
     let s = a.trim().parse::<f32>().map_err(|_| format!("invalid start `{a}`"))?;
     let e = b.trim().parse::<f32>().map_err(|_| format!("invalid end `{b}`"))?;
+    if !s.is_finite() || !e.is_finite() {
+        return Err(format!("non-finite range `{raw}`"));
+    }
     Ok((s, e))
 }
 
@@ -293,14 +334,20 @@ fn parse_canvas(tokens: &[String], scene: &mut Scene, line: usize) -> Result<(),
         })?.clamp(1, 240);
     }
     if let Some(dur) = kv.get("dur").or_else(|| kv.get("duration")) {
-        scene.canvas.duration = dur
+        let parsed = dur
             .trim_end_matches('s')
             .parse::<f32>()
             .map_err(|_| ParseError {
                 line,
                 message: format!("invalid duration `{dur}`"),
-            })?
-            .clamp(0.05, 3600.0);
+            })?;
+        if !parsed.is_finite() {
+            return Err(ParseError {
+                line,
+                message: format!("non-finite duration `{dur}`"),
+            });
+        }
+        scene.canvas.duration = parsed.clamp(0.05, 3600.0);
     }
     if let Some(bg) = kv.get("bg") {
         scene.canvas.background = Fill::parse(bg).ok_or_else(|| ParseError {

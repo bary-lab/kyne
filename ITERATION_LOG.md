@@ -332,3 +332,22 @@
   - Visual Inspection (`read_file` on `docs/assets/v19_showcase_01_sheet.png` + Showcase 02 & 03 checks): zero shadow/bevel clipping, razor-sharp typography, identical cinema grade at 2× the speed.
 - **Next-Round Weaknesses to Eliminate (`v1.10.0`)**:
   - Need rigorous **adversarial & chaos fuzz testing** covering malformed `.kyne` DSL inputs, extreme NaN/Inf/zero/huge geometry, cyclic parent hierarchies, 500+ layer stress tests, deterministic `eval --autofix` convergence across all defect classes, real stdio subprocess MCP fuzzing, and cross-tier `kyne-lite` vs `kyne` visual parity!
+
+---
+
+## `v1.10.0` — Adversarial Chaos Suite, Finite-Bounds Parser Hardening & Real Stdio MCP Fuzzing
+- **Changes**:
+  - Hardened `kyne-core::dsl` against adversarial `NaN`/`inf`/negative/oversized numeric inputs across both `.kyne` and raw JSON scenes (`sanitize_scene` clamping canvas, transforms, blurs, and audio parameters deterministically).
+  - Authored comprehensive 7-test integration chaos suite ([`crates/kyne-cli/tests/chaos_suite.rs`](./crates/kyne-cli/tests/chaos_suite.rs)):
+    1. `chaos_malformed_and_adversarial_dsl_never_panics` (truncated scripts, NaN/Inf, 0×0 / 99999×99999 JSON, malformed SVG arcs, missing files, extreme audio frequencies).
+    2. `chaos_cyclic_parent_chains_and_500_layer_stress` (3-cycle + self-parent + orphan + 500-layer stress render).
+    3. `chaos_extreme_unicode_cjk_and_zero_font_sizes` (CN/JP/KR/Latin/accents, 0px & 9999 weight, long unbroken wrapping).
+    4. `chaos_eval_autofix_converges_deterministically_on_all_defects` (verifies detection, deterministic convergence & idempotence across black frame, silent audio, A/V drift, text/pill/safe-area/overlap, and severe overexposure).
+    5. `chaos_odd_canvas_dimensions_and_faststart_mp4` (322×182 non-16-aligned VideoToolbox MP4 + AAC, verifies ISO-BMFF `ftyp` and `moov` preceding `mdat` FastStart).
+    6. `chaos_mcp_stdio_fuzzing_end_to_end` (spawns real `kyne-lite mcp` subprocess over pipes, injects malformed JSON, unknown methods, id-less notifications, broken DSL calls, and verifies graceful survival & clean exit).
+    7. `cross_tier_cpu_vs_gpu_visual_parity` (verifies `kyne-cpu` and `kyne-gpu` agree visually on a full card+text+SVG+gradient+bloom scene).
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **31/31 passed (0 warnings)**.
+  - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features`: **8/8 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+- **Next-Round Plan (`v1.11.0`)**: Execute fair, reproducible **same-machine A/B benchmarks** (`kyne` Metal GPU & `kyne-lite` CPU vs **FFmpeg `filter_complex`** vs **MoviePy** vs **Remotion** on Apple M5), synthesize side-by-side visual comparison PNGs + benchmark charts rendered by `kyne` itself, visually inspect via `read_file`, and publish `BENCHMARK_REPORT.md`!
