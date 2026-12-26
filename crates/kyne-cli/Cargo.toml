@@ -15,4 +15,5 @@ path = "src/bin/kyne_lite.rs"
 kyne-core.workspace = true
 kyne-audio.workspace = true
 kyne-cpu.workspace = true
+kyne-encode.workspace = true
 serde_json.workspace = true

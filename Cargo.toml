@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -19,6 +19,7 @@ kyne-core = { path = "crates/kyne-core" }
 kyne-vector = { path = "crates/kyne-vector" }
 kyne-audio = { path = "crates/kyne-audio" }
 kyne-cpu = { path = "crates/kyne-cpu" }
+kyne-encode = { path = "crates/kyne-encode" }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

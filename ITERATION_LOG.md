@@ -73,3 +73,18 @@
   - Binary Size (`release-lite` arm64): **`kyne-lite` = `817 KiB` (`836,192 B`)** (budget `<= 1.5 MB`).
 - **Next-Round Weaknesses to Eliminate (`v0.6.0`)**:
   - Cannot yet output standalone `.mp4` video+audio files. Need a pure-Rust ISO-BMFF FastStart MP4 muxer paired with native macOS VideoToolbox H.264 + AudioToolbox AAC C FFI (zero external dependencies/binaries!) plus an optional `--encoder ffmpeg` fallback.
+
+---
+
+## `v0.6.0` — Pure-Rust FastStart ISO-BMFF MP4 Muxer & Native Apple VideoToolbox/AudioToolbox HW Encoders
+- **Changes**:
+  - Built zero-dependency pure-Rust ISO-BMFF FastStart MP4 muxer (`kyne-encode::mp4_mux`) placing `moov` before `mdat`, with Rec.709 `colr`/`nclx` colorimetry, `avc1`/`avcC` H.264, `mp4a`/`esds` AAC-LC 48kHz stereo, and 64-bit `co64` offsets.
+  - Built direct C FFI bindings (`kyne-encode::apple_hw`) for macOS VideoToolbox H.264 High Profile (with exact fixed-point BT.709 RGB24→NV12 conversion) and AudioToolbox AAC-LC 192kbps — adding only `55 KiB` to `kyne-lite` with zero external crates and zero subprocesses!
+  - Added optional `--encoder ffmpeg` pipe fallback (`kyne-encode::ffmpeg_pipe`) for Linux/Windows and custom codecs.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **18/18 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Size (`release-lite` arm64): **`kyne-lite` = `871 KiB` (`892,000 B`)** (budget `<= 1.5 MB`).
+  - Live 1080p60 MP4+AAC Validation: 120 frames encoded at `27.4 fps` pure CPU + HW encode; `ffprobe` confirmed `h264 High 1920x1080 60/1` + `aac LC 48000Hz 2ch`; `ffmpeg -v error -i out.mp4 -f null -` passed with 0 errors.
+- **Next-Round Weaknesses to Eliminate (`v0.7.0`)**:
+  - Full-frame per-pixel CPU compositing caps 1080p60 throughput at ~25–30 fps. Need the `kyne-gpu` crate (`wgpu` Metal/Vulkan/DX12) and `kyne` GPU binary (`<= 5.0 MB`) for GPU-accelerated layer compositing, SDF shapes, gradients, shadows, and WGSL post-processing shaders.

@@ -1,6 +1,7 @@
 use kyne_audio::mix_scene_audio;
 use kyne_core::{KYNE_SPEC, Rgba8, parse_scene};
 use kyne_cpu::{FrameBuffer, render_frame, render_frames_parallel};
+use kyne_encode::{EncoderBackend, Mp4StreamEncoder};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -31,7 +32,7 @@ fn print_help(bin_name: &str) {
         "{bin_name} {} — AI-Native Headless Programmatic Video & Motion Graphics Engine
 
 USAGE:
-  {bin_name} render <script.kyne> -o <out.png> [--frame N] [--w W --h H]
+  {bin_name} render <script.kyne> -o <out.mp4|out.png|out.wav> [--frame N] [--w W --h H] [--fps F] [--encoder auto|native|ffmpeg]
   {bin_name} preview <script.kyne> -o <sheet.png> [--cols 4] [--rows 2] [--tile-w 480]
   {bin_name} inspect <script.kyne>
   {bin_name} spec
@@ -73,8 +74,9 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
 fn cmd_render(args: &[String]) -> Result<(), String> {
     let input = args.first().ok_or("render requires <script.kyne>")?;
     let mut scene = load_scene_arg(input)?;
-    let mut out = PathBuf::from("out.png");
+    let mut out = PathBuf::from("out.mp4");
     let mut frame_idx = 0u32;
+    let mut encoder_backend = EncoderBackend::Auto;
 
     let mut i = 1;
     while i < args.len() {
@@ -103,17 +105,35 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
                     scene.canvas.height = v.parse().unwrap_or(scene.canvas.height);
                 }
             }
+            "--fps" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    scene.canvas.fps = v.parse().unwrap_or(scene.canvas.fps).clamp(1, 240);
+                }
+            }
+            "--encoder" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    encoder_backend = match v.as_str() {
+                        "native" | "hw" | "videotoolbox" => EncoderBackend::NativeHw,
+                        "ffmpeg" => EncoderBackend::Ffmpeg,
+                        _ => EncoderBackend::Auto,
+                    };
+                }
+            }
             _ => {}
         }
         i += 1;
     }
 
     let t0 = Instant::now();
-    if out
+    let ext = out
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
-    {
+        .unwrap_or("mp4")
+        .to_ascii_lowercase();
+
+    if ext == "wav" {
         let buf = mix_scene_audio(&scene);
         buf.save_wav(&out)?;
         let m = buf.analyze();
@@ -127,6 +147,52 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         );
         return Ok(());
     }
+
+    if ext == "mp4" {
+        let total = scene.total_frames();
+        let audio = if scene.audio.is_empty() {
+            None
+        } else {
+            Some(mix_scene_audio(&scene))
+        };
+        let mut enc = Mp4StreamEncoder::open(
+            &out,
+            scene.canvas.width,
+            scene.canvas.height,
+            scene.canvas.fps,
+            audio,
+            encoder_backend,
+        )?;
+        let batch_size = std::thread::available_parallelism()
+            .map(|n| n.get() * 2)
+            .unwrap_or(8)
+            .clamp(4, 24);
+        let mut start = 0u32;
+        while start < total {
+            let end = (start + batch_size as u32).min(total);
+            let indices: Vec<u32> = (start..end).collect();
+            let frames = render_frames_parallel(&scene, &indices);
+            for fb in frames {
+                let rgb = fb.to_rgb8_bytes();
+                enc.push_rgb24_frame(&rgb)?;
+            }
+            start = end;
+        }
+        enc.finish()?;
+        let elapsed = t0.elapsed().as_secs_f64();
+        eprintln!(
+            "encoded {} frames ({}x{} @{}fps) -> {} in {:.2}s ({:.1} fps)",
+            total,
+            scene.canvas.width,
+            scene.canvas.height,
+            scene.canvas.fps,
+            out.display(),
+            elapsed,
+            total as f64 / elapsed.max(1e-4)
+        );
+        return Ok(());
+    }
+
     let fb = render_frame(&scene, frame_idx);
     fb.save_png(&out)?;
     eprintln!(
