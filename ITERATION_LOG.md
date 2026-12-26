@@ -207,3 +207,13 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace`: **23/23 passed (0 warnings)**.
   - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
 - **Next-Round Plan (`v1.2.0`)**: Re-craft Showcase 01 (Apple/Linear Product Launch) with wide atmospheric studio lighting, properly padded glass pills, tighter Bento cards with bottom spec tags, and re-audit Contact Sheet via `read_file`.
+
+---
+
+## `v1.2.0` — Visual Polish Pass #2: Showcase 01 Apple/Linear Launch Film
+- **Changes**:
+  - Upgraded `examples/showcase_01_product_launch.kyne` with wide atmospheric studio light washes (`r=660–680`), generously padded VisionOS glass pills (`hero_pill`, `hero_meta_bar`), tighter Bento cards with bottom spec pills, elevated center GPU card with `"60+"` glowing progress ring, and glowing divider rule on finale lockup.
+- **Verification**:
+  - `kyne eval examples/showcase_01_product_launch.kyne`: **PASSED (0 issues, 0 pill overflows, 0.0 ms A/V drift)**.
+  - Visual Inspection (`docs/assets/v12_showcase_01_sheet.png`): every pill has generous breathing room, VisionOS top-edge specular rim highlights glow cleanly across all 3 bento cards, CJK+Latin typography is razor-sharp.
+- **Next-Round Plan (`v1.3.0`)**: Upgrade `kyne-cpu::charts` decimal formatting, add rank badges & clean top-right Area/Line legends, polish Showcase 02 telemetry header pill, and visually verify `v13_showcase_02_sheet.png`.
