@@ -1,0 +1,17 @@
+[package]
+name = "kyne-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+
+[[bin]]
+name = "kyne-lite"
+path = "src/bin/kyne_lite.rs"
+
+[dependencies]
+kyne-core.workspace = true
+kyne-cpu.workspace = true
+serde_json.workspace = true

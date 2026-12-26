@@ -1,0 +1,486 @@
+use crate::color::{BlendMode, Fill, Rgba8};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Scene {
+    pub canvas: CanvasConfig,
+    #[serde(default)]
+    pub grade: GradeConfig,
+    #[serde(default)]
+    pub camera: CameraConfig,
+    #[serde(default)]
+    pub layers: Vec<Layer>,
+    #[serde(default)]
+    pub animations: Vec<AnimTrack>,
+    #[serde(default)]
+    pub transitions: Vec<Transition>,
+    #[serde(default)]
+    pub audio: Vec<AudioTrack>,
+}
+
+impl Scene {
+    pub fn total_frames(&self) -> u32 {
+        ((self.canvas.duration * self.canvas.fps as f32).round() as u32).max(1)
+    }
+
+    pub fn layer(&self, id: &str) -> Option<&Layer> {
+        self.layers.iter().find(|l| l.id == id)
+    }
+
+    pub fn layer_mut(&mut self, id: &str) -> Option<&mut Layer> {
+        self.layers.iter_mut().find(|l| l.id == id)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CanvasConfig {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub duration: f32,
+    pub background: Fill,
+    #[serde(default)]
+    pub shutter_angle: f32,
+    #[serde(default = "default_motion_samples")]
+    pub motion_samples: u32,
+}
+
+fn default_motion_samples() -> u32 {
+    1
+}
+
+impl Default for CanvasConfig {
+    fn default() -> Self {
+        Self {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            duration: 5.0,
+            background: Fill::solid(Rgba8::new(7, 9, 15, 255)),
+            shutter_angle: 0.0,
+            motion_samples: 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToneMap {
+    #[default]
+    None,
+    Aces,
+    Agx,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GradeConfig {
+    #[serde(default)]
+    pub tone_map: ToneMap,
+    #[serde(default = "default_one")]
+    pub exposure: f32,
+    #[serde(default = "default_one")]
+    pub contrast: f32,
+    #[serde(default = "default_one")]
+    pub saturation: f32,
+    #[serde(default)]
+    pub temperature: f32,
+    #[serde(default)]
+    pub tint: f32,
+    #[serde(default)]
+    pub vignette: f32,
+    #[serde(default)]
+    pub grain: f32,
+    #[serde(default)]
+    pub chromatic_aberration: f32,
+    #[serde(default)]
+    pub bloom_intensity: f32,
+    #[serde(default = "default_bloom_thresh")]
+    pub bloom_threshold: f32,
+    #[serde(default = "default_one")]
+    pub bloom_anamorphic: f32,
+    #[serde(default)]
+    pub letterbox: f32,
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+fn default_bloom_thresh() -> f32 {
+    0.78
+}
+
+impl Default for GradeConfig {
+    fn default() -> Self {
+        Self {
+            tone_map: ToneMap::None,
+            exposure: 1.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            temperature: 0.0,
+            tint: 0.0,
+            vignette: 0.0,
+            grain: 0.0,
+            chromatic_aberration: 0.0,
+            bloom_intensity: 0.0,
+            bloom_threshold: 0.78,
+            bloom_anamorphic: 1.0,
+            letterbox: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct CameraConfig {
+    pub x: f32,
+    pub y: f32,
+    pub zoom: f32,
+    pub rotation_deg: f32,
+    pub shake: f32,
+}
+
+impl Default for CameraConfig {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            zoom: 1.0,
+            rotation_deg: 0.0,
+            shake: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Transform2D {
+    pub x: f32,
+    pub y: f32,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub rotation_deg: f32,
+    pub anchor_x: f32,
+    pub anchor_y: f32,
+}
+
+impl Default for Transform2D {
+    fn default() -> Self {
+        Self {
+            x: 960.0,
+            y: 540.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_deg: 0.0,
+            anchor_x: 0.5,
+            anchor_y: 0.5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Stroke {
+    pub color: Rgba8,
+    pub width: f32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Shadow {
+    pub dx: f32,
+    pub dy: f32,
+    pub blur: f32,
+    pub color: Rgba8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FitMode {
+    #[default]
+    Cover,
+    Contain,
+    Stretch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartKind {
+    BarRace,
+    Line,
+    Area,
+    Donut,
+    Kpi,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChartSeries {
+    pub label: String,
+    pub values: Vec<f32>,
+    pub color: Rgba8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParticlesConfig {
+    pub count: u32,
+    pub color: Rgba8,
+    pub min_radius: f32,
+    pub max_radius: f32,
+    pub speed: f32,
+    pub seed: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnterExit {
+    pub kind: String,
+    pub duration: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LayerKind {
+    Group,
+    Rect {
+        w: f32,
+        h: f32,
+        radius: f32,
+        fill: Fill,
+        stroke: Option<Stroke>,
+    },
+    Circle {
+        radius: f32,
+        fill: Fill,
+        stroke: Option<Stroke>,
+        arc_start_deg: f32,
+        arc_sweep_deg: f32,
+    },
+    Line {
+        x2: f32,
+        y2: f32,
+        stroke: Stroke,
+    },
+    Text {
+        content: String,
+        size: f32,
+        weight: u16,
+        fill: Fill,
+        align: TextAlign,
+        tracking: f32,
+        line_height: f32,
+        max_width: Option<f32>,
+        font: Option<String>,
+        mono: bool,
+        tabular: bool,
+        reveal: f32,
+    },
+    Svg {
+        w: f32,
+        h: f32,
+        source: String,
+        is_path_only: bool,
+        fill: Option<Fill>,
+        stroke: Option<Stroke>,
+    },
+    Image {
+        src: String,
+        w: f32,
+        h: f32,
+        radius: f32,
+        fit: FitMode,
+    },
+    Sequence {
+        dir: String,
+        pattern: Option<String>,
+        fps: f32,
+        loop_seq: bool,
+        speed: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        fit: FitMode,
+    },
+    Chart {
+        chart_kind: ChartKind,
+        w: f32,
+        h: f32,
+        title: String,
+        unit: String,
+        series: Vec<ChartSeries>,
+        time_labels: Vec<String>,
+    },
+    Particles {
+        w: f32,
+        h: f32,
+        config: ParticlesConfig,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Layer {
+    pub id: String,
+    pub kind: LayerKind,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub transform: Transform2D,
+    #[serde(default = "default_one")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub blend: BlendMode,
+    #[serde(default)]
+    pub start: f32,
+    #[serde(default)]
+    pub end: Option<f32>,
+    #[serde(default)]
+    pub z_index: i32,
+    #[serde(default)]
+    pub blur: f32,
+    #[serde(default)]
+    pub backdrop_blur: f32,
+    #[serde(default)]
+    pub shadow: Option<Shadow>,
+    #[serde(default)]
+    pub enter: Option<EnterExit>,
+    #[serde(default)]
+    pub exit: Option<EnterExit>,
+}
+
+impl Layer {
+    pub fn new(id: impl Into<String>, kind: LayerKind) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            parent: None,
+            transform: Transform2D::default(),
+            opacity: 1.0,
+            blend: BlendMode::Normal,
+            start: 0.0,
+            end: None,
+            z_index: 0,
+            blur: 0.0,
+            backdrop_blur: 0.0,
+            shadow: None,
+            enter: None,
+            exit: None,
+        }
+    }
+
+    pub fn is_visible_at(&self, t: f32, scene_dur: f32) -> bool {
+        let end = self.end.unwrap_or(scene_dur);
+        t >= self.start - 1e-5 && t <= end + 1e-5
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Easing {
+    #[default]
+    Linear,
+    InQuad,
+    OutQuad,
+    InOutQuad,
+    InCubic,
+    OutCubic,
+    InOutCubic,
+    OutExpo,
+    InOutExpo,
+    OutBack,
+    InOutSine,
+    CubicBezier {
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+    },
+    Spring {
+        stiffness: f32,
+        damping: f32,
+        mass: f32,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnimTrack {
+    pub target: String,
+    pub property: String,
+    pub from: f32,
+    pub to: f32,
+    pub start: f32,
+    pub end: f32,
+    #[serde(default)]
+    pub easing: Easing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    Dissolve,
+    WipeLeft,
+    WipeRight,
+    WipeUp,
+    SlideLeft,
+    ZoomBlur,
+    Radial,
+    Glitch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Transition {
+    pub id: String,
+    pub kind: TransitionKind,
+    pub start: f32,
+    pub end: f32,
+    pub target: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioSynthKind {
+    SubHit,
+    Whoosh,
+    Chime,
+    Click,
+    Pad,
+    Pulse,
+    Riser,
+    Arp,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioTrack {
+    pub id: String,
+    pub src: Option<String>,
+    pub synth: Option<AudioSynthKind>,
+    pub start: f32,
+    pub duration: Option<f32>,
+    pub freq: f32,
+    pub volume_db: f32,
+    pub pan: f32,
+    pub fade_in: f32,
+    pub fade_out: f32,
+    pub lowpass_hz: Option<f32>,
+    pub highpass_hz: Option<f32>,
+}
+
+impl Default for AudioTrack {
+    fn default() -> Self {
+        Self {
+            id: "audio".to_string(),
+            src: None,
+            synth: None,
+            start: 0.0,
+            duration: None,
+            freq: 220.0,
+            volume_db: -6.0,
+            pan: 0.0,
+            fade_in: 0.02,
+            fade_out: 0.05,
+            lowpass_hz: None,
+            highpass_hz: None,
+        }
+    }
+}

@@ -1,0 +1,16 @@
+pub mod color;
+pub mod dsl;
+pub mod scene;
+pub mod spec;
+
+pub use color::{
+    BlendMode, Fill, GradientStop, LinearRgba, Rgba8, linear_to_srgb, linear_to_srgb_u8,
+    srgb_to_linear, srgb_u8_to_linear,
+};
+pub use dsl::{ParseError, parse_scene, serialize_scene};
+pub use scene::{
+    AnimTrack, AudioSynthKind, AudioTrack, CameraConfig, CanvasConfig, ChartKind, ChartSeries,
+    Easing, EnterExit, FitMode, GradeConfig, Layer, LayerKind, ParticlesConfig, Scene, Shadow,
+    Stroke, TextAlign, ToneMap, Transform2D, Transition, TransitionKind,
+};
+pub use spec::KYNE_SPEC;

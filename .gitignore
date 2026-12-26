@@ -1,0 +1,8 @@
+/target
+**/*.rs.bk
+.DS_Store
+benchmarks/.venv
+benchmarks/node_modules
+benchmarks/remotion-bench/node_modules
+benchmarks/remotion-bench/.remotion
+*.tmp

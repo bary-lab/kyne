@@ -1,0 +1,1100 @@
+use crate::color::{BlendMode, Fill, Rgba8};
+use crate::scene::{
+    AnimTrack, AudioSynthKind, AudioTrack, ChartKind, ChartSeries, Easing, EnterExit, FitMode,
+    Layer, LayerKind, ParticlesConfig, Scene, Shadow, Stroke, TextAlign, ToneMap, Transition,
+    TransitionKind,
+};
+use std::collections::HashMap;
+use std::fmt;
+
+#[derive(Debug, Clone)]
+pub struct ParseError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+/// Parse either a Kyne-Pipe `.kyne` script or a JSON `Scene`.
+pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
+    let trimmed = input.trim();
+    if trimmed.starts_with('{') {
+        return serde_json::from_str::<Scene>(trimmed).map_err(|e| ParseError {
+            line: 1,
+            message: format!("invalid JSON scene: {e}"),
+        });
+    }
+
+    let mut scene = Scene::default();
+    let mut vars: HashMap<String, String> = HashMap::new();
+
+    for (idx, raw_line) in input.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = strip_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix("let ") {
+            if let Some((k, v)) = rest.split_once('=') {
+                vars.insert(k.trim().to_string(), v.trim().to_string());
+                continue;
+            }
+            return Err(ParseError {
+                line: line_no,
+                message: "expected `let name = value`".into(),
+            });
+        }
+
+        let expanded = expand_vars(line, &vars);
+        let tokens = tokenize(&expanded).map_err(|msg| ParseError {
+            line: line_no,
+            message: msg,
+        })?;
+        if tokens.is_empty() {
+            continue;
+        }
+
+        match tokens[0].as_str() {
+            "canvas" => parse_canvas(&tokens[1..], &mut scene, line_no)?,
+            "preset" => apply_preset(&tokens[1..], &mut scene, line_no)?,
+            "grade" => parse_grade(&tokens[1..], &mut scene, line_no)?,
+            "cam" | "camera" => parse_camera(&tokens[1..], &mut scene, line_no)?,
+            "rect" => scene.layers.push(parse_rect(&tokens[1..], line_no)?),
+            "circle" => scene.layers.push(parse_circle(&tokens[1..], line_no)?),
+            "line" => scene.layers.push(parse_line(&tokens[1..], line_no)?),
+            "text" => scene.layers.push(parse_text(&tokens[1..], line_no)?),
+            "svg" => scene.layers.push(parse_svg(&tokens[1..], line_no)?),
+            "image" => scene.layers.push(parse_image(&tokens[1..], line_no)?),
+            "seq" => scene.layers.push(parse_seq(&tokens[1..], line_no)?),
+            "chart" => scene.layers.push(parse_chart(&tokens[1..], line_no)?),
+            "particles" => scene.layers.push(parse_particles(&tokens[1..], line_no)?),
+            "group" => scene.layers.push(parse_group(&tokens[1..], line_no)?),
+            "anim" => scene.animations.push(parse_anim(&tokens[1..], line_no)?),
+            "trans" => scene.transitions.push(parse_trans(&tokens[1..], line_no)?),
+            "audio" => scene.audio.push(parse_audio(&tokens[1..], line_no)?),
+            other => {
+                return Err(ParseError {
+                    line: line_no,
+                    message: format!("unknown directive `{other}`"),
+                });
+            }
+        }
+    }
+
+    Ok(scene)
+}
+
+/// Canonical serialization back to JSON (or readable compact Kyne-Pipe).
+pub fn serialize_scene(scene: &Scene) -> String {
+    serde_json::to_string_pretty(scene).unwrap_or_else(|_| "{}".to_string())
+}
+
+fn strip_comment(line: &str) -> &str {
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && in_quotes {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            in_quotes = !in_quotes;
+        } else if ch == '#' && !in_quotes {
+            // Allow hex colors like `#FFFFFF` when preceded by `=`, `,`, `(`, `:`, or whitespace+hex?
+            // Comments start at line beginning or after whitespace followed by space/non-hex or `##`.
+            let before_is_delim = i == 0 || line[..i].ends_with([' ', '\t']);
+            let rest = &line[i + 1..];
+            let looks_like_hex = (rest.len() >= 3)
+                && rest
+                    .chars()
+                    .take_while(|c| !c.is_whitespace() && ![',', ')', ':'].contains(c))
+                    .all(|c| c.is_ascii_hexdigit())
+                && matches!(
+                    rest.chars()
+                        .take_while(|c| !c.is_whitespace() && ![',', ')', ':'].contains(c))
+                        .count(),
+                    3 | 4 | 6 | 8
+                );
+            if before_is_delim && !looks_like_hex {
+                return &line[..i];
+            }
+        }
+    }
+    line
+}
+
+fn expand_vars(line: &str, vars: &HashMap<String, String>) -> String {
+    if vars.is_empty() || !line.contains('$') {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+            {
+                end += 1;
+            }
+            if end > start {
+                let name = &line[start..end];
+                if let Some(val) = vars.get(name) {
+                    out.push_str(val);
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn tokenize(line: &str) -> Result<Vec<String>, String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut chars = line.chars().peekable();
+    let mut in_quotes = false;
+    let mut paren_depth: usize = 0;
+
+    while let Some(ch) = chars.next() {
+        if in_quotes {
+            match ch {
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        match next {
+                            'n' => cur.push('\n'),
+                            't' => cur.push('\t'),
+                            '"' => cur.push('"'),
+                            '\\' => cur.push('\\'),
+                            other => {
+                                cur.push('\\');
+                                cur.push(other);
+                            }
+                        }
+                    }
+                }
+                '"' => {
+                    in_quotes = false;
+                }
+                other => cur.push(other),
+            }
+        } else {
+            match ch {
+                '"' => {
+                    in_quotes = true;
+                }
+                '(' => {
+                    paren_depth += 1;
+                    cur.push(ch);
+                }
+                ')' => {
+                    paren_depth = paren_depth.saturating_sub(1);
+                    cur.push(ch);
+                }
+                c if c.is_whitespace() && paren_depth == 0 => {
+                    if !cur.is_empty() {
+                        tokens.push(std::mem::take(&mut cur));
+                    }
+                }
+                other => cur.push(other),
+            }
+        }
+    }
+    if in_quotes {
+        return Err("unterminated string literal".into());
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    Ok(tokens)
+}
+
+fn parse_kv(tokens: &[String]) -> (Vec<&str>, HashMap<&str, &str>) {
+    let mut pos = Vec::new();
+    let mut kv = HashMap::new();
+    for tok in tokens {
+        if let Some((k, v)) = tok.split_once('=')
+            && !k.is_empty()
+            && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            kv.insert(k, v);
+            continue;
+        }
+        pos.push(tok.as_str());
+    }
+    (pos, kv)
+}
+
+fn f32_kv(kv: &HashMap<&str, &str>, key: &str, default: f32) -> Result<f32, String> {
+    match kv.get(key) {
+        Some(v) => v
+            .parse::<f32>()
+            .map_err(|_| format!("invalid number for `{key}={v}`")),
+        None => Ok(default),
+    }
+}
+
+fn parse_range(raw: &str) -> Result<(f32, f32), String> {
+    let (a, b) = raw
+        .split_once("..")
+        .ok_or_else(|| format!("expected range `start..end`, got `{raw}`"))?;
+    let s = a.trim().parse::<f32>().map_err(|_| format!("invalid start `{a}`"))?;
+    let e = b.trim().parse::<f32>().map_err(|_| format!("invalid end `{b}`"))?;
+    Ok((s, e))
+}
+
+fn parse_canvas(tokens: &[String], scene: &mut Scene, line: usize) -> Result<(), ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    for p in pos {
+        if let Some((w, h)) = p.split_once('x')
+            && let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>())
+        {
+            scene.canvas.width = w.clamp(16, 7680);
+            scene.canvas.height = h.clamp(16, 4320);
+        } else if let Some(fps_str) = p.strip_prefix('@')
+            && let Ok(fps) = fps_str.parse::<u32>()
+        {
+            scene.canvas.fps = fps.clamp(1, 240);
+        }
+    }
+    if let Some(w) = kv.get("w") {
+        scene.canvas.width = w.parse::<u32>().map_err(|_| ParseError {
+            line,
+            message: format!("invalid canvas width `{w}`"),
+        })?.clamp(16, 7680);
+    }
+    if let Some(h) = kv.get("h") {
+        scene.canvas.height = h.parse::<u32>().map_err(|_| ParseError {
+            line,
+            message: format!("invalid canvas height `{h}`"),
+        })?.clamp(16, 4320);
+    }
+    if let Some(fps) = kv.get("fps") {
+        scene.canvas.fps = fps.parse::<u32>().map_err(|_| ParseError {
+            line,
+            message: format!("invalid fps `{fps}`"),
+        })?.clamp(1, 240);
+    }
+    if let Some(dur) = kv.get("dur").or_else(|| kv.get("duration")) {
+        scene.canvas.duration = dur
+            .trim_end_matches('s')
+            .parse::<f32>()
+            .map_err(|_| ParseError {
+                line,
+                message: format!("invalid duration `{dur}`"),
+            })?
+            .clamp(0.05, 3600.0);
+    }
+    if let Some(bg) = kv.get("bg") {
+        scene.canvas.background = Fill::parse(bg).ok_or_else(|| ParseError {
+            line,
+            message: format!("invalid bg `{bg}`"),
+        })?;
+    }
+    if let Some(sh) = kv.get("shutter") {
+        scene.canvas.shutter_angle = sh.parse::<f32>().unwrap_or(0.0).clamp(0.0, 360.0);
+    }
+    if let Some(s) = kv.get("samples") {
+        scene.canvas.motion_samples = s.parse::<u32>().unwrap_or(1).clamp(1, 16);
+    }
+    Ok(())
+}
+
+fn apply_preset(tokens: &[String], scene: &mut Scene, line: usize) -> Result<(), ParseError> {
+    let name = tokens.first().map(String::as_str).unwrap_or("");
+    match name {
+        "apple-dark" | "linear" => {
+            scene.canvas.background =
+                Fill::parse("radial(#141B30,#06080E)").unwrap_or_default();
+            scene.grade.tone_map = ToneMap::Aces;
+            scene.grade.exposure = 1.04;
+            scene.grade.contrast = 1.05;
+            scene.grade.saturation = 1.06;
+            scene.grade.vignette = 0.22;
+            scene.grade.grain = 0.012;
+            scene.grade.bloom_intensity = 0.28;
+            scene.grade.bloom_threshold = 0.72;
+            scene.grade.bloom_anamorphic = 1.3;
+        }
+        "apple-light" | "editorial" => {
+            scene.canvas.background =
+                Fill::parse("linear(180,#F8FAFC,#E2E8F0)").unwrap_or_default();
+            scene.grade.tone_map = ToneMap::None;
+            scene.grade.contrast = 1.02;
+            scene.grade.vignette = 0.06;
+        }
+        "cinema" => {
+            scene.canvas.background = Fill::solid(Rgba8::new(4, 5, 8, 255));
+            scene.grade.tone_map = ToneMap::Agx;
+            scene.grade.exposure = 1.06;
+            scene.grade.contrast = 1.08;
+            scene.grade.saturation = 1.05;
+            scene.grade.vignette = 0.34;
+            scene.grade.grain = 0.018;
+            scene.grade.chromatic_aberration = 0.0022;
+            scene.grade.bloom_intensity = 0.42;
+            scene.grade.bloom_threshold = 0.68;
+            scene.grade.bloom_anamorphic = 2.4;
+            scene.grade.letterbox = 2.39;
+        }
+        other => {
+            return Err(ParseError {
+                line,
+                message: format!("unknown preset `{other}`"),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn parse_grade(tokens: &[String], scene: &mut Scene, line: usize) -> Result<(), ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    for p in pos {
+        match p {
+            "aces" => scene.grade.tone_map = ToneMap::Aces,
+            "agx" => scene.grade.tone_map = ToneMap::Agx,
+            "none" => scene.grade.tone_map = ToneMap::None,
+            _ => {}
+        }
+    }
+    if let Some(tm) = kv.get("tone") {
+        scene.grade.tone_map = match *tm {
+            "aces" => ToneMap::Aces,
+            "agx" => ToneMap::Agx,
+            _ => ToneMap::None,
+        };
+    }
+    scene.grade.exposure = f32_kv(&kv, "exp", scene.grade.exposure)
+        .map_err(|message| ParseError { line, message })?;
+    scene.grade.contrast = f32_kv(&kv, "contrast", scene.grade.contrast)
+        .map_err(|message| ParseError { line, message })?;
+    scene.grade.saturation = f32_kv(&kv, "sat", scene.grade.saturation)
+        .map_err(|message| ParseError { line, message })?;
+    scene.grade.temperature = f32_kv(&kv, "temp", scene.grade.temperature)
+        .map_err(|message| ParseError { line, message })?;
+    scene.grade.tint = f32_kv(&kv, "tint", scene.grade.tint)
+        .map_err(|message| ParseError { line, message })?;
+    scene.grade.vignette = f32_kv(&kv, "vig", scene.grade.vignette)
+        .map_err(|message| ParseError { line, message })?;
+    scene.grade.grain = f32_kv(&kv, "grain", scene.grade.grain)
+        .map_err(|message| ParseError { line, message })?;
+    scene.grade.chromatic_aberration = f32_kv(&kv, "chroma", scene.grade.chromatic_aberration)
+        .map_err(|message| ParseError { line, message })?;
+    scene.grade.letterbox = f32_kv(&kv, "letterbox", scene.grade.letterbox)
+        .map_err(|message| ParseError { line, message })?;
+    if let Some(bloom) = kv.get("bloom") {
+        let parts: Vec<&str> = bloom.split(':').collect();
+        if let Some(i) = parts.first().and_then(|v| v.parse::<f32>().ok()) {
+            scene.grade.bloom_intensity = i.max(0.0);
+        }
+        if let Some(th) = parts.get(1).and_then(|v| v.parse::<f32>().ok()) {
+            scene.grade.bloom_threshold = th.clamp(0.05, 4.0);
+        }
+        if let Some(an) = parts.get(2).and_then(|v| v.parse::<f32>().ok()) {
+            scene.grade.bloom_anamorphic = an.clamp(0.5, 6.0);
+        }
+    }
+    Ok(())
+}
+
+fn parse_camera(tokens: &[String], scene: &mut Scene, line: usize) -> Result<(), ParseError> {
+    let (_, kv) = parse_kv(tokens);
+    scene.camera.x =
+        f32_kv(&kv, "x", scene.camera.x).map_err(|message| ParseError { line, message })?;
+    scene.camera.y =
+        f32_kv(&kv, "y", scene.camera.y).map_err(|message| ParseError { line, message })?;
+    scene.camera.zoom = f32_kv(&kv, "zoom", scene.camera.zoom)
+        .map_err(|message| ParseError { line, message })?
+        .max(0.05);
+    scene.camera.rotation_deg = f32_kv(&kv, "rot", scene.camera.rotation_deg)
+        .map_err(|message| ParseError { line, message })?;
+    scene.camera.shake =
+        f32_kv(&kv, "shake", scene.camera.shake).map_err(|message| ParseError { line, message })?;
+    Ok(())
+}
+
+fn apply_common_layer_attrs(
+    layer: &mut Layer,
+    kv: &HashMap<&str, &str>,
+    line: usize,
+) -> Result<(), ParseError> {
+    layer.transform.x =
+        f32_kv(kv, "x", layer.transform.x).map_err(|message| ParseError { line, message })?;
+    layer.transform.y =
+        f32_kv(kv, "y", layer.transform.y).map_err(|message| ParseError { line, message })?;
+    if let Some(s) = kv.get("scale") {
+        let v = s.parse::<f32>().map_err(|_| ParseError {
+            line,
+            message: format!("invalid scale `{s}`"),
+        })?;
+        layer.transform.scale_x = v;
+        layer.transform.scale_y = v;
+    }
+    layer.transform.scale_x = f32_kv(kv, "sx", layer.transform.scale_x)
+        .map_err(|message| ParseError { line, message })?;
+    layer.transform.scale_y = f32_kv(kv, "sy", layer.transform.scale_y)
+        .map_err(|message| ParseError { line, message })?;
+    layer.transform.rotation_deg = f32_kv(kv, "rot", layer.transform.rotation_deg)
+        .map_err(|message| ParseError { line, message })?;
+    layer.transform.anchor_x = f32_kv(kv, "ax", layer.transform.anchor_x)
+        .map_err(|message| ParseError { line, message })?;
+    layer.transform.anchor_y = f32_kv(kv, "ay", layer.transform.anchor_y)
+        .map_err(|message| ParseError { line, message })?;
+    layer.opacity = f32_kv(kv, "opacity", layer.opacity)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.0, 1.0);
+    layer.blur = f32_kv(kv, "blur", layer.blur)
+        .map_err(|message| ParseError { line, message })?
+        .max(0.0);
+    layer.backdrop_blur = f32_kv(kv, "backdrop_blur", layer.backdrop_blur)
+        .map_err(|message| ParseError { line, message })?
+        .max(0.0);
+    if let Some(z) = kv.get("z") {
+        layer.z_index = z.parse::<i32>().unwrap_or(0);
+    }
+    if let Some(p) = kv.get("parent") {
+        layer.parent = Some((*p).to_string());
+    }
+    if let Some(b) = kv.get("blend") {
+        layer.blend = BlendMode::parse(b).ok_or_else(|| ParseError {
+            line,
+            message: format!("unknown blend mode `{b}`"),
+        })?;
+    }
+    if let Some(t) = kv.get("t") {
+        let (s, e) = parse_range(t).map_err(|message| ParseError { line, message })?;
+        layer.start = s;
+        layer.end = Some(e);
+    }
+    if let Some(sh) = kv.get("shadow") {
+        layer.shadow = parse_shadow(sh);
+    }
+    if let Some(ent) = kv.get("enter") {
+        layer.enter = Some(parse_enter_exit(ent));
+    }
+    if let Some(ex) = kv.get("exit") {
+        layer.exit = Some(parse_enter_exit(ex));
+    }
+    Ok(())
+}
+
+fn parse_enter_exit(raw: &str) -> EnterExit {
+    if let Some((kind, dur)) = raw.split_once(':') {
+        EnterExit {
+            kind: kind.to_string(),
+            duration: dur.parse::<f32>().unwrap_or(0.55).max(0.05),
+        }
+    } else {
+        EnterExit {
+            kind: raw.to_string(),
+            duration: 0.55,
+        }
+    }
+}
+
+fn parse_stroke(raw: &str) -> Option<Stroke> {
+    let (c, w) = raw.split_once(':').unwrap_or((raw, "2.0"));
+    Some(Stroke {
+        color: Rgba8::parse_hex(c)?,
+        width: w.parse::<f32>().ok()?.max(0.25),
+    })
+}
+
+fn parse_shadow(raw: &str) -> Option<Shadow> {
+    let parts: Vec<&str> = raw.split(':').collect();
+    if parts.len() == 4 {
+        Some(Shadow {
+            dx: parts[0].parse().ok()?,
+            dy: parts[1].parse().ok()?,
+            blur: parts[2].parse::<f32>().ok()?.max(0.0),
+            color: Rgba8::parse_hex(parts[3])?,
+        })
+    } else {
+        None
+    }
+}
+
+fn parse_rect(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("rect");
+    let w = f32_kv(&kv, "w", 300.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 200.0).map_err(|message| ParseError { line, message })?;
+    let radius = f32_kv(&kv, "r", 0.0).map_err(|message| ParseError { line, message })?;
+    let fill = kv
+        .get("fill")
+        .and_then(|v| Fill::parse(v))
+        .unwrap_or_else(|| Fill::solid(Rgba8::new(30, 41, 59, 255)));
+    let stroke = kv.get("stroke").and_then(|v| parse_stroke(v));
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Rect {
+            w,
+            h,
+            radius,
+            fill,
+            stroke,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_circle(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("circle");
+    let radius = f32_kv(&kv, "r", 80.0).map_err(|message| ParseError { line, message })?;
+    let fill = kv
+        .get("fill")
+        .and_then(|v| Fill::parse(v))
+        .unwrap_or_else(|| Fill::solid(Rgba8::new(96, 165, 250, 255)));
+    let stroke = kv.get("stroke").and_then(|v| parse_stroke(v));
+    let arc_start_deg =
+        f32_kv(&kv, "arc_start", -90.0).map_err(|message| ParseError { line, message })?;
+    let arc_sweep_deg =
+        f32_kv(&kv, "arc", 360.0).map_err(|message| ParseError { line, message })?;
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Circle {
+            radius,
+            fill,
+            stroke,
+            arc_start_deg,
+            arc_sweep_deg,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_line(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("line");
+    let x2 = f32_kv(&kv, "x2", 1200.0).map_err(|message| ParseError { line, message })?;
+    let y2 = f32_kv(&kv, "y2", 540.0).map_err(|message| ParseError { line, message })?;
+    let stroke = kv
+        .get("stroke")
+        .and_then(|v| parse_stroke(v))
+        .unwrap_or(Stroke {
+            color: Rgba8::WHITE,
+            width: 2.0,
+        });
+    let mut layer = Layer::new(id, LayerKind::Line { x2, y2, stroke });
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_text(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("text");
+    let content = pos
+        .get(1)
+        .copied()
+        .or_else(|| kv.get("text").copied())
+        .unwrap_or("")
+        .to_string();
+    let size = f32_kv(&kv, "size", 48.0).map_err(|message| ParseError { line, message })?;
+    let weight = kv
+        .get("weight")
+        .and_then(|v| v.parse::<u16>().ok())
+        .unwrap_or(500);
+    let fill = kv
+        .get("fill")
+        .or_else(|| kv.get("color"))
+        .and_then(|v| Fill::parse(v))
+        .unwrap_or_else(|| Fill::solid(Rgba8::WHITE));
+    let align = match kv.get("align").copied().unwrap_or("center") {
+        "left" => TextAlign::Left,
+        "right" => TextAlign::Right,
+        _ => TextAlign::Center,
+    };
+    let tracking = f32_kv(&kv, "tracking", 0.0).map_err(|message| ParseError { line, message })?;
+    let line_height =
+        f32_kv(&kv, "lh", 1.25).map_err(|message| ParseError { line, message })?;
+    let max_width = kv.get("max_w").and_then(|v| v.parse::<f32>().ok());
+    let font = kv.get("font").map(|s| (*s).to_string());
+    let mono = kv.get("mono").is_some_and(|v| *v == "true" || *v == "1");
+    let tabular = kv.get("tabular").is_some_and(|v| *v == "true" || *v == "1");
+    let reveal = f32_kv(&kv, "reveal", 1.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.0, 1.0);
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Text {
+            content,
+            size,
+            weight,
+            fill,
+            align,
+            tracking,
+            line_height,
+            max_width,
+            font,
+            mono,
+            tabular,
+            reveal,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_svg(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("svg");
+    let w = f32_kv(&kv, "w", 128.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 128.0).map_err(|message| ParseError { line, message })?;
+    let (source, is_path_only) = if let Some(p) = kv.get("path") {
+        ((*p).to_string(), true)
+    } else if let Some(s) = kv.get("src").or_else(|| kv.get("svg")) {
+        ((*s).to_string(), false)
+    } else if let Some(p) = pos.get(1) {
+        ((*p).to_string(), !p.trim_start().starts_with('<'))
+    } else {
+        (String::new(), true)
+    };
+    let fill = kv.get("fill").and_then(|v| Fill::parse(v));
+    let stroke = kv.get("stroke").and_then(|v| parse_stroke(v));
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Svg {
+            w,
+            h,
+            source,
+            is_path_only,
+            fill,
+            stroke,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_image(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("image");
+    let src = kv
+        .get("src")
+        .copied()
+        .or_else(|| pos.get(1).copied())
+        .unwrap_or("")
+        .to_string();
+    let w = f32_kv(&kv, "w", 1920.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 1080.0).map_err(|message| ParseError { line, message })?;
+    let radius = f32_kv(&kv, "r", 0.0).map_err(|message| ParseError { line, message })?;
+    let fit = match kv.get("fit").copied().unwrap_or("cover") {
+        "contain" => FitMode::Contain,
+        "stretch" => FitMode::Stretch,
+        _ => FitMode::Cover,
+    };
+    let mut layer = Layer::new(id, LayerKind::Image { src, w, h, radius, fit });
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_seq(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("seq");
+    let dir = kv
+        .get("dir")
+        .copied()
+        .or_else(|| pos.get(1).copied())
+        .unwrap_or("")
+        .to_string();
+    let pattern = kv.get("pattern").map(|s| (*s).to_string());
+    let fps = f32_kv(&kv, "fps", 30.0).map_err(|message| ParseError { line, message })?;
+    let loop_seq = kv
+        .get("loop")
+        .is_none_or(|v| *v != "false" && *v != "0");
+    let speed = f32_kv(&kv, "speed", 1.0).map_err(|message| ParseError { line, message })?;
+    let w = f32_kv(&kv, "w", 1920.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 1080.0).map_err(|message| ParseError { line, message })?;
+    let radius = f32_kv(&kv, "r", 0.0).map_err(|message| ParseError { line, message })?;
+    let fit = match kv.get("fit").copied().unwrap_or("cover") {
+        "contain" => FitMode::Contain,
+        "stretch" => FitMode::Stretch,
+        _ => FitMode::Cover,
+    };
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Sequence {
+            dir,
+            pattern,
+            fps,
+            loop_seq,
+            speed,
+            w,
+            h,
+            radius,
+            fit,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_chart(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("chart");
+    let chart_kind = match kv.get("type").copied().unwrap_or("bar_race") {
+        "line" => ChartKind::Line,
+        "area" => ChartKind::Area,
+        "donut" => ChartKind::Donut,
+        "kpi" => ChartKind::Kpi,
+        _ => ChartKind::BarRace,
+    };
+    let w = f32_kv(&kv, "w", 1400.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 680.0).map_err(|message| ParseError { line, message })?;
+    let title = kv.get("title").copied().unwrap_or("").to_string();
+    let unit = kv.get("unit").copied().unwrap_or("").to_string();
+    let mut series = Vec::new();
+    if let Some(data) = kv.get("data") {
+        let palette = [
+            Rgba8::new(96, 165, 250, 255),
+            Rgba8::new(167, 139, 250, 255),
+            Rgba8::new(52, 211, 153, 255),
+            Rgba8::new(251, 146, 60, 255),
+            Rgba8::new(244, 114, 182, 255),
+            Rgba8::new(56, 189, 248, 255),
+        ];
+        for (idx, item) in data.split(';').filter(|s| !s.trim().is_empty()).enumerate() {
+            let parts: Vec<&str> = item.split(':').collect();
+            if parts.len() >= 2 {
+                let label = parts[0].trim().to_string();
+                let values: Vec<f32> = parts[1]
+                    .split('>')
+                    .filter_map(|v| v.trim().parse::<f32>().ok())
+                    .collect();
+                let color = parts
+                    .get(2)
+                    .and_then(|c| Rgba8::parse_hex(c))
+                    .unwrap_or(palette[idx % palette.len()]);
+                series.push(ChartSeries {
+                    label,
+                    values,
+                    color,
+                });
+            }
+        }
+    }
+    let time_labels: Vec<String> = kv
+        .get("labels")
+        .map(|s| s.split(',').map(|x| x.trim().to_string()).collect())
+        .unwrap_or_default();
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Chart {
+            chart_kind,
+            w,
+            h,
+            title,
+            unit,
+            series,
+            time_labels,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_particles(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("particles");
+    let w = f32_kv(&kv, "w", 1920.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 1080.0).map_err(|message| ParseError { line, message })?;
+    let count = kv
+        .get("count")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(48)
+        .min(500);
+    let color = kv
+        .get("color")
+        .and_then(|v| Rgba8::parse_hex(v))
+        .unwrap_or(Rgba8::new(147, 197, 253, 140));
+    let min_radius = f32_kv(&kv, "min_r", 2.0).map_err(|message| ParseError { line, message })?;
+    let max_radius = f32_kv(&kv, "max_r", 10.0).map_err(|message| ParseError { line, message })?;
+    let speed = f32_kv(&kv, "speed", 28.0).map_err(|message| ParseError { line, message })?;
+    let seed = kv
+        .get("seed")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(42);
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Particles {
+            w,
+            h,
+            config: ParticlesConfig {
+                count,
+                color,
+                min_radius,
+                max_radius,
+                speed,
+                seed,
+            },
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_group(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("group");
+    let mut layer = Layer::new(id, LayerKind::Group);
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_anim(tokens: &[String], line: usize) -> Result<AnimTrack, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let target_prop = pos.first().copied().ok_or_else(|| ParseError {
+        line,
+        message: "anim requires `target.prop`".into(),
+    })?;
+    let (target, property) = target_prop.split_once('.').ok_or_else(|| ParseError {
+        line,
+        message: format!("expected `target.prop`, got `{target_prop}`"),
+    })?;
+
+    // Accept either `from -> to` or `from->to`.
+    let (from, to) = if let Some(arrow_tok) = pos.get(1)
+        && let Some((a, b)) = arrow_tok.split_once("->")
+    {
+        (
+            a.parse::<f32>().map_err(|_| ParseError {
+                line,
+                message: format!("invalid anim from `{a}`"),
+            })?,
+            b.parse::<f32>().map_err(|_| ParseError {
+                line,
+                message: format!("invalid anim to `{b}`"),
+            })?,
+        )
+    } else if pos.len() >= 4 && pos[2] == "->" {
+        (
+            pos[1].parse::<f32>().map_err(|_| ParseError {
+                line,
+                message: format!("invalid anim from `{}`", pos[1]),
+            })?,
+            pos[3].parse::<f32>().map_err(|_| ParseError {
+                line,
+                message: format!("invalid anim to `{}`", pos[3]),
+            })?,
+        )
+    } else {
+        return Err(ParseError {
+            line,
+            message: "expected `from -> to` in anim".into(),
+        });
+    };
+
+    let (start, end) = match kv.get("t") {
+        Some(r) => parse_range(r).map_err(|message| ParseError { line, message })?,
+        None => (0.0, 1.0),
+    };
+    let easing = kv
+        .get("ease")
+        .map(|e| parse_easing(e))
+        .transpose()
+        .map_err(|message| ParseError { line, message })?
+        .unwrap_or(Easing::OutCubic);
+
+    Ok(AnimTrack {
+        target: target.to_string(),
+        property: property.to_string(),
+        from,
+        to,
+        start,
+        end,
+        easing,
+    })
+}
+
+pub fn parse_easing(raw: &str) -> Result<Easing, String> {
+    let s = raw.trim();
+    if let Some(inner) = s
+        .strip_prefix("spring(")
+        .and_then(|v| v.strip_suffix(')'))
+    {
+        let p: Vec<f32> = inner
+            .split(',')
+            .filter_map(|x| x.trim().parse::<f32>().ok())
+            .collect();
+        let stiffness = p.first().copied().unwrap_or(180.0).max(1.0);
+        let damping = p.get(1).copied().unwrap_or(18.0).max(0.1);
+        let mass = p.get(2).copied().unwrap_or(1.0).max(0.05);
+        return Ok(Easing::Spring {
+            stiffness,
+            damping,
+            mass,
+        });
+    }
+    if let Some(inner) = s
+        .strip_prefix("bezier(")
+        .and_then(|v| v.strip_suffix(')'))
+    {
+        let p: Vec<f32> = inner
+            .split(',')
+            .filter_map(|x| x.trim().parse::<f32>().ok())
+            .collect();
+        if p.len() == 4 {
+            return Ok(Easing::CubicBezier {
+                x1: p[0].clamp(0.0, 1.0),
+                y1: p[1],
+                x2: p[2].clamp(0.0, 1.0),
+                y2: p[3],
+            });
+        }
+        return Err(format!("bezier requires 4 floats, got `{raw}`"));
+    }
+    match s.to_ascii_lowercase().as_str() {
+        "linear" => Ok(Easing::Linear),
+        "in_quad" => Ok(Easing::InQuad),
+        "out_quad" => Ok(Easing::OutQuad),
+        "in_out_quad" => Ok(Easing::InOutQuad),
+        "in_cubic" => Ok(Easing::InCubic),
+        "out_cubic" => Ok(Easing::OutCubic),
+        "in_out_cubic" => Ok(Easing::InOutCubic),
+        "out_expo" => Ok(Easing::OutExpo),
+        "in_out_expo" => Ok(Easing::InOutExpo),
+        "out_back" => Ok(Easing::OutBack),
+        "in_out_sine" => Ok(Easing::InOutSine),
+        "spring" => Ok(Easing::Spring {
+            stiffness: 180.0,
+            damping: 20.0,
+            mass: 1.0,
+        }),
+        other => Err(format!("unknown easing `{other}`")),
+    }
+}
+
+fn parse_trans(tokens: &[String], line: usize) -> Result<Transition, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("trans").to_string();
+    let kind = match kv.get("type").copied().unwrap_or("dissolve") {
+        "wipe_left" => TransitionKind::WipeLeft,
+        "wipe_right" => TransitionKind::WipeRight,
+        "wipe_up" => TransitionKind::WipeUp,
+        "slide_left" => TransitionKind::SlideLeft,
+        "zoom_blur" => TransitionKind::ZoomBlur,
+        "radial" => TransitionKind::Radial,
+        "glitch" => TransitionKind::Glitch,
+        _ => TransitionKind::Dissolve,
+    };
+    let (start, end) = match kv.get("t") {
+        Some(r) => parse_range(r).map_err(|message| ParseError { line, message })?,
+        None => (0.0, 0.5),
+    };
+    let target = kv.get("layer").or_else(|| kv.get("to")).map(|s| (*s).to_string());
+    Ok(Transition {
+        id,
+        kind,
+        start,
+        end,
+        target,
+    })
+}
+
+fn parse_audio(tokens: &[String], line: usize) -> Result<AudioTrack, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let mut track = AudioTrack {
+        id: pos.first().copied().unwrap_or("audio").to_string(),
+        ..Default::default()
+    };
+    if let Some(src) = kv.get("src") {
+        track.src = Some((*src).to_string());
+    }
+    if let Some(synth) = kv.get("synth") {
+        track.synth = match *synth {
+            "sub_hit" | "hit" | "impact" => Some(AudioSynthKind::SubHit),
+            "whoosh" | "swoosh" => Some(AudioSynthKind::Whoosh),
+            "chime" | "bell" => Some(AudioSynthKind::Chime),
+            "click" | "tick" => Some(AudioSynthKind::Click),
+            "pad" | "ambient" => Some(AudioSynthKind::Pad),
+            "pulse" | "beat" => Some(AudioSynthKind::Pulse),
+            "riser" => Some(AudioSynthKind::Riser),
+            "arp" => Some(AudioSynthKind::Arp),
+            other => {
+                return Err(ParseError {
+                    line,
+                    message: format!("unknown audio synth `{other}`"),
+                });
+            }
+        };
+    }
+    track.start = f32_kv(&kv, "t", 0.0).map_err(|message| ParseError { line, message })?;
+    if let Some(d) = kv.get("dur") {
+        track.duration = d.trim_end_matches('s').parse::<f32>().ok();
+    }
+    track.freq = f32_kv(&kv, "freq", 220.0).map_err(|message| ParseError { line, message })?;
+    if let Some(vol) = kv.get("vol") {
+        let cleaned = vol.trim_end_matches("db").trim_end_matches("dB");
+        track.volume_db = cleaned.parse::<f32>().unwrap_or(-6.0);
+    }
+    track.pan = f32_kv(&kv, "pan", 0.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(-1.0, 1.0);
+    if let Some(fade) = kv.get("fade") {
+        let mut it = fade.split(':');
+        if let Some(fi) = it.next().and_then(|v| v.parse::<f32>().ok()) {
+            track.fade_in = fi.max(0.0);
+        }
+        if let Some(fo) = it.next().and_then(|v| v.parse::<f32>().ok()) {
+            track.fade_out = fo.max(0.0);
+        }
+    }
+    track.lowpass_hz = kv.get("lowpass").and_then(|v| v.parse::<f32>().ok());
+    track.highpass_hz = kv.get("highpass").and_then(|v| v.parse::<f32>().ok());
+    Ok(track)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_kyne_pipe_script() {
+        let script = r#"
+            # Hero test
+            canvas 1920x1080 @60 dur=4.0 bg=radial(#121A30,#06080E)
+            let accent = #5E6AD2
+            grade aces exp=1.05 sat=1.08 vig=0.25 bloom=0.3:0.75:1.5
+            rect card x=960 y=540 w=700 h=380 r=28 fill=#111827CC stroke=#FFFFFF22:1.5 shadow=0:20:50:#00000099
+            text title "Kyne Engine 引擎" x=960 y=520 size=72 weight=700 fill=$accent align=center
+            anim card.y 640 -> 540 t=0.2..1.2 ease=spring(180,18,1)
+            audio hit synth=sub_hit t=0.2 vol=-6db
+        "#;
+        let scene = parse_scene(script).unwrap();
+        assert_eq!(scene.canvas.width, 1920);
+        assert_eq!(scene.canvas.fps, 60);
+        assert_eq!(scene.total_frames(), 240);
+        assert_eq!(scene.layers.len(), 2);
+        assert_eq!(scene.animations.len(), 1);
+        assert_eq!(scene.audio.len(), 1);
+    }
+
+    #[test]
+    fn json_roundtrip_works() {
+        let scene = parse_scene("canvas 1280x720 @30 dur=2.0\nrect a w=100 h=100").unwrap();
+        let json = serialize_scene(&scene);
+        let parsed = parse_scene(&json).unwrap();
+        assert_eq!(parsed.canvas.width, 1280);
+        assert_eq!(parsed.layers.len(), 1);
+    }
+}

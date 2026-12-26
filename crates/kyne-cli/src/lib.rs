@@ -1,0 +1,195 @@
+use kyne_core::{KYNE_SPEC, Rgba8, parse_scene};
+use kyne_cpu::{FrameBuffer, render_frame, render_frames_parallel};
+use std::path::PathBuf;
+use std::time::Instant;
+
+pub fn run_cli(args: &[String], bin_name: &str) -> Result<(), String> {
+    if args.is_empty() || matches!(args[0].as_str(), "-h" | "--help" | "help") {
+        print_help(bin_name);
+        return Ok(());
+    }
+    if matches!(args[0].as_str(), "-V" | "--version" | "version") {
+        println!("{bin_name} {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
+    match args[0].as_str() {
+        "spec" => {
+            println!("{KYNE_SPEC}");
+            Ok(())
+        }
+        "inspect" => cmd_inspect(&args[1..]),
+        "render" => cmd_render(&args[1..]),
+        "preview" => cmd_preview(&args[1..]),
+        other => Err(format!("unknown subcommand `{other}` (run `{bin_name} --help`)")),
+    }
+}
+
+fn print_help(bin_name: &str) {
+    println!(
+        "{bin_name} {} — AI-Native Headless Programmatic Video & Motion Graphics Engine
+
+USAGE:
+  {bin_name} render <script.kyne> -o <out.png> [--frame N] [--w W --h H]
+  {bin_name} preview <script.kyne> -o <sheet.png> [--cols 4] [--rows 2] [--tile-w 480]
+  {bin_name} inspect <script.kyne>
+  {bin_name} spec
+  {bin_name} --version | --help",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+fn load_scene_arg(path: &str) -> Result<kyne_core::Scene, String> {
+    let text = if std::path::Path::new(path).exists() {
+        std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?
+    } else {
+        path.to_string()
+    };
+    parse_scene(&text).map_err(|e| format!("parse error: {e}"))
+}
+
+fn cmd_inspect(args: &[String]) -> Result<(), String> {
+    let input = args.first().ok_or("inspect requires <script.kyne>")?;
+    let scene = load_scene_arg(input)?;
+    let summary = serde_json::json!({
+        "width": scene.canvas.width,
+        "height": scene.canvas.height,
+        "fps": scene.canvas.fps,
+        "duration": scene.canvas.duration,
+        "total_frames": scene.total_frames(),
+        "layers": scene.layers.len(),
+        "animations": scene.animations.len(),
+        "transitions": scene.transitions.len(),
+        "audio_tracks": scene.audio.len(),
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&summary).unwrap_or_default()
+    );
+    Ok(())
+}
+
+fn cmd_render(args: &[String]) -> Result<(), String> {
+    let input = args.first().ok_or("render requires <script.kyne>")?;
+    let mut scene = load_scene_arg(input)?;
+    let mut out = PathBuf::from("out.png");
+    let mut frame_idx = 0u32;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" | "--out" => {
+                i += 1;
+                if let Some(p) = args.get(i) {
+                    out = PathBuf::from(p);
+                }
+            }
+            "--frame" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    frame_idx = v.parse().unwrap_or(0);
+                }
+            }
+            "--w" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    scene.canvas.width = v.parse().unwrap_or(scene.canvas.width);
+                }
+            }
+            "--h" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    scene.canvas.height = v.parse().unwrap_or(scene.canvas.height);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    let t0 = Instant::now();
+    let fb = render_frame(&scene, frame_idx);
+    fb.save_png(&out)?;
+    eprintln!(
+        "rendered frame {} ({}x{}) -> {} in {:.1} ms",
+        frame_idx,
+        fb.width,
+        fb.height,
+        out.display(),
+        t0.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+fn cmd_preview(args: &[String]) -> Result<(), String> {
+    let input = args.first().ok_or("preview requires <script.kyne>")?;
+    let scene = load_scene_arg(input)?;
+    let mut out = PathBuf::from("contact_sheet.png");
+    let mut cols = 4u32;
+    let mut rows = 2u32;
+    let mut tile_w = 480u32;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-o" | "--out" => {
+                i += 1;
+                if let Some(p) = args.get(i) {
+                    out = PathBuf::from(p);
+                }
+            }
+            "--cols" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    cols = v.parse().unwrap_or(cols).max(1);
+                }
+            }
+            "--rows" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    rows = v.parse().unwrap_or(rows).max(1);
+                }
+            }
+            "--tile-w" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    tile_w = v.parse().unwrap_or(tile_w).max(64);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    let count = (cols * rows) as usize;
+    let total = scene.total_frames();
+    let indices: Vec<u32> = (0..count)
+        .map(|k| {
+            if count <= 1 {
+                0
+            } else {
+                ((k as f32 / (count - 1) as f32) * (total.saturating_sub(1)) as f32).round() as u32
+            }
+        })
+        .collect();
+
+    let t0 = Instant::now();
+    let frames = render_frames_parallel(&scene, &indices);
+    let sheet = FrameBuffer::build_contact_sheet(
+        &frames,
+        cols,
+        tile_w,
+        14,
+        Rgba8::new(10, 12, 18, 255),
+    );
+    sheet.save_png(&out)?;
+    eprintln!(
+        "contact sheet {} frames ({}x{}) -> {} in {:.1} ms",
+        frames.len(),
+        sheet.width,
+        sheet.height,
+        out.display(),
+        t0.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
