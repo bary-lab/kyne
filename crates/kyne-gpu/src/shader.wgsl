@@ -247,7 +247,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let sd = abs(d) - sw * 0.5;
             let scov = clamp(0.5 - sd, 0.0, 1.0) * opacity;
             if (scov > 1e-4) {
-                dst = blend_over(u.stroke_col * scov, dst, u.blend);
+                // Subtle Apple/Linear top-edge specular rim catch-light along upper card bevel
+                let luv_y = clamp((lp.y + hh) / max(hh * 2.0, 1.0), 0.0, 1.0);
+                let rim_boost = 1.0 + pow(1.0 - luv_y, 3.0) * 0.85;
+                let rim_col = vec4<f32>(u.stroke_col.rgb * rim_boost, clamp(u.stroke_col.a * (1.0 + (1.0 - luv_y) * 0.35), 0.0, 1.0));
+                dst = blend_over(rim_col * scov, dst, u.blend);
             }
         }
         fb_a[idx] = dst;

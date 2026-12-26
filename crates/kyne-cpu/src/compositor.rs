@@ -809,7 +809,9 @@ pub fn blit_mask_with_fill(
             if px < 0 || px >= fb.width as i32 {
                 continue;
             }
-            let cov = a * opacity;
+            // Subtle optical stem-contrast compensation (eliminates thin dark-mode washout).
+            let optical_a = a.powf(0.90);
+            let cov = optical_a * opacity;
             let u = ((px as f32 + 0.5 - grad_min_x) * inv_w).clamp(0.0, 1.0);
             let col = fill.sample_uv(u, v).scale_alpha(cov);
             fb.blend_pixel(px, py, col, blend);

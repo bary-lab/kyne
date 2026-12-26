@@ -195,3 +195,15 @@
   2. `Showcase 02`: Bar-race ticks & values mix 0/1/2 decimal places (`0.00`, `12.5`, `157`); `hdr_pill` text crowds pill edge; `Area` right-side callout text sits close to panel border.
   3. `Showcase 03`: Upper-left opening title sits on bright travertine wall with low contrast; closing `BARY × KYNE` end card needs a deeper frosted scrim so the gold title gleams cleanly.
 - **Next-Round Plan (`v1.1.0` – `v1.4.0`)**: Dedicated visual craft passes on typography/pills, Showcase 01, Showcase 02 charts, and Showcase 03 cinema post-compositing, re-verifying every Contact Sheet by eye!
+
+---
+
+## `v1.1.0` — Visual Polish Pass #1: Optical Stem Contrast, VisionOS Glass Rim Highlight & Pill Overflow QC
+- **Changes**:
+  - Added optical stem-contrast compensation (`cov.powf(0.90)`) in text raster blitting so light-on-dark typography stays Apple-Retina crisp without dark-mode stroke thinning.
+  - Added Apple/Linear top-edge specular bevel catch-light in `kyne-gpu/src/shader.wgsl` along upper borders of stroked rounded cards/pills.
+  - Upgraded `kyne-cpu::eval` with deterministic `pill_overflow` containment checks + autofix widening — immediately catching the exact two pill overflows (`hero_pill` 443px > 420px, `hero_meta_bar` 755px in 760px) identified in `v1.0.0` visual review!
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **23/23 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+- **Next-Round Plan (`v1.2.0`)**: Re-craft Showcase 01 (Apple/Linear Product Launch) with wide atmospheric studio lighting, properly padded glass pills, tighter Bento cards with bottom spec tags, and re-audit Contact Sheet via `read_file`.

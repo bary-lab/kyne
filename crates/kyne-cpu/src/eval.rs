@@ -218,6 +218,45 @@ fn evaluate_once(scene: &Scene) -> EvalReport {
                     });
                 }
                 boxes.push((l.layer.id.clone(), x0, y0, x1, y1));
+
+                // Also verify pill containment when a text sits centered on a compact rounded pill rect
+                for bg in &ev.layers {
+                    if bg.layer.id == l.layer.id || !bg.layer.is_visible_at(t, scene.canvas.duration) {
+                        continue;
+                    }
+                    if let LayerKind::Rect { w: rw, h: rh, radius: rr, .. } = bg.layer.kind
+                        && rh <= 88.0
+                        && rr >= rh * 0.35
+                    {
+                        let (rx0, ry0, rx1, ry1) =
+                            bg.world_transform.transform_aabb(-rw * 0.5, -rh * 0.5, rw * 0.5, rh * 0.5);
+                        let tcx = 0.5 * (x0 + x1);
+                        let tcy = 0.5 * (y0 + y1);
+                        let rcx = 0.5 * (rx0 + rx1);
+                        let rcy = 0.5 * (ry0 + ry1);
+                        if (tcx - rcx).abs() < 24.0
+                            && (tcy - rcy).abs() < 16.0
+                            && (x0 < rx0 + 12.0 || x1 > rx1 - 12.0)
+                            && !flagged_layers.contains(&format!("pill:{}", l.layer.id))
+                        {
+                            flagged_layers.push(format!("pill:{}", l.layer.id));
+                            text_clip_count += 1;
+                            issues.push(EvalIssue {
+                                code: "pill_overflow".into(),
+                                severity: "warning".into(),
+                                message: format!(
+                                    "text `{}` ({:.0}px wide) overflows pill `{}` ({:.0}px wide)",
+                                    l.layer.id,
+                                    x1 - x0,
+                                    bg.layer.id,
+                                    rx1 - rx0
+                                ),
+                                layer_id: Some(bg.layer.id.clone()),
+                                time_sec: Some(t),
+                            });
+                        }
+                    }
+                }
             }
         }
 
@@ -438,6 +477,17 @@ fn apply_deterministic_fixes(scene: &mut Scene, issues: &[EvalIssue], fixes: &mu
                     layer.transform.x, layer.transform.y
                 ));
             }
+        }
+        if issue.code == "pill_overflow"
+            && let Some(ref lid) = issue.layer_id
+            && let Some(layer) = scene.layer_mut(lid)
+            && let LayerKind::Rect { ref mut w, .. } = layer.kind
+        {
+            *w = (*w * 1.32).min(cw * 0.92);
+            fixes.push(format!(
+                "pill_overflow: widened pill `{lid}` to {:.0}px for clean horizontal padding",
+                *w
+            ));
         }
         if issue.code == "text_overlap"
             && let Some(ref lid) = issue.layer_id
