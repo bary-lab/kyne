@@ -31,3 +31,18 @@
   - Binary Size (`release-lite` arm64): **`kyne-lite` = `654 KiB` (`669,552 B`)** (+16.5 KiB vs v0.1.0, budget `<= 1.5 MB`).
 - **Next-Round Weaknesses to Eliminate (`v0.3.0`)**:
   - Text layers are parsed but not yet rendered! Need an exact analytical area-coverage vector rasterizer + `ttf-parser` variable-font & `.ttc` typography engine with crisp CJK+Latin optical mixed layout, kerning, word wrap, tabular numerals, and glyph bitmap LRU cache.
+
+---
+
+## `v0.3.0` — Analytical Area-Coverage Rasterizer & Optical CJK+Latin Typography Engine
+- **Changes**:
+  - Built exact analytical area-coverage scanline rasterizer (`kyne-vector::raster`) with adaptive quadratic/cubic Bézier flattening (`0.1px` tolerance), NonZero & EvenOdd winding rules, and capsule-based stroke expansion.
+  - Built multi-weight font discovery & `ttf-parser` layout engine (`kyne-vector::fonts`) supporting `.ttc` weight matching (`HelveticaNeue.ttc`, `Menlo.ttc`, `PingFang.ttc`, `Hiragino Sans GB.ttc`), variable-font `wght` probing, TrueType kerning, tabular numerals, CJK-Latin `0.14em` optical hair-spacing, Kinsoku line-wrap rules, kinetic `reveal`, and a 4-subpixel glyph coverage cache.
+  - Wired text rendering (solid/gradient fills, soft drop shadows, blur, arbitrary `Affine2D` transforms) into `kyne-cpu`.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **13/13 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Size (`release-lite` arm64): **`kyne-lite` = `735 KiB` (`752,864 B`)** (budget `<= 1.5 MB`).
+  - Visual Inspection (`docs/assets/v03_typo_check.png`, rendered 1280×720 in `87.6 ms` CPU): razor-sharp Latin bold gradient headline, crisp PingFang SC CJK mixed layout, clean Menlo mono tracking, frosted glass card with zero haloing.
+- **Next-Round Weaknesses to Eliminate (`v0.4.0`)**:
+  - `svg` and `image` layers are not yet rasterized. Need a full SVG parser (`<svg>`, `<path>` complete command grammar M/L/H/V/C/S/Q/T/A/Z, `<rect>`, `<circle>`, `<ellipse>`, `<polygon>`, `<polyline>`, `<line>`, `<g transform>`, `viewBox`) + image layer loading & rounded-mask cover/contain compositing.

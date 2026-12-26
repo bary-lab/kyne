@@ -2,6 +2,7 @@ use crate::framebuffer::{FrameBuffer, blur_framebuffer};
 use kyne_core::{
     Affine2D, BlendMode, EvaluatedLayer, Fill, LayerKind, Scene, Shadow, Stroke, evaluate_scene,
 };
+use kyne_vector::{CoverageMask, TextStyle, layout_text};
 
 /// Render a single frame at `frame_index`, including shutter-angle temporal motion blur when enabled.
 pub fn render_frame(scene: &Scene, frame_index: u32) -> FrameBuffer {
@@ -172,6 +173,44 @@ fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
         }
         LayerKind::Particles { w, h, config } => {
             draw_particles(fb, xform, *w, *h, config, t, opacity, layer.blend);
+        }
+        LayerKind::Text {
+            content,
+            size,
+            weight,
+            fill,
+            align,
+            tracking,
+            line_height,
+            max_width,
+            font,
+            mono,
+            tabular,
+            reveal,
+        } => {
+            let style = TextStyle {
+                size: *size,
+                weight: *weight,
+                align: *align,
+                tracking: *tracking,
+                line_height: *line_height,
+                max_width: *max_width,
+                font_path: font.as_deref(),
+                mono: *mono,
+                tabular: *tabular,
+            };
+            draw_text_layer(
+                fb,
+                xform,
+                content,
+                &style,
+                fill,
+                layer.shadow,
+                layer.blur,
+                *reveal,
+                opacity,
+                layer.blend,
+            );
         }
         _ => {}
     }
@@ -468,6 +507,261 @@ fn draw_line(
             let cov = (0.5 - (dist - half_w)).clamp(0.0, 1.0) * opacity;
             if cov > 1e-4 {
                 fb.blend_pixel(px, py, col.scale_alpha(cov), blend);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn blit_mask_with_fill(
+    fb: &mut FrameBuffer,
+    mask: &CoverageMask,
+    dst_x: i32,
+    dst_y: i32,
+    fill: &Fill,
+    grad_min_x: f32,
+    grad_min_y: f32,
+    grad_w: f32,
+    grad_h: f32,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    let inv_w = 1.0 / grad_w.max(1.0);
+    let inv_h = 1.0 / grad_h.max(1.0);
+    let mw = mask.width as usize;
+    let mh = mask.height as usize;
+
+    for my in 0..mh {
+        let py = dst_y + my as i32;
+        if py < 0 || py >= fb.height as i32 {
+            continue;
+        }
+        let v = ((py as f32 + 0.5 - grad_min_y) * inv_h).clamp(0.0, 1.0);
+        let row = &mask.alpha[my * mw..(my + 1) * mw];
+        for (mx, &a) in row.iter().enumerate() {
+            if a <= 1e-4 {
+                continue;
+            }
+            let px = dst_x + mx as i32;
+            if px < 0 || px >= fb.width as i32 {
+                continue;
+            }
+            let cov = a * opacity;
+            let u = ((px as f32 + 0.5 - grad_min_x) * inv_w).clamp(0.0, 1.0);
+            let col = fill.sample_uv(u, v).scale_alpha(cov);
+            fb.blend_pixel(px, py, col, blend);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_text_layer(
+    fb: &mut FrameBuffer,
+    xform: Affine2D,
+    content: &str,
+    style: &TextStyle<'_>,
+    fill: &Fill,
+    shadow: Option<Shadow>,
+    blur: f32,
+    reveal: f32,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    if content.is_empty() || reveal <= 1e-4 {
+        return;
+    }
+
+    // Check if transform is pure translation (or uniform scale without rotation) for ultra-sharp fast path.
+    let is_axis_aligned = xform.b.abs() < 1e-4 && xform.c.abs() < 1e-4 && xform.a > 0.0 && xform.d > 0.0;
+    let uniform_scale = (xform.a - xform.d).abs() < 1e-3;
+
+    if is_axis_aligned && uniform_scale && blur <= 0.5 {
+        let scale = xform.a;
+        let scaled_style = TextStyle {
+            size: style.size * scale,
+            weight: style.weight,
+            align: style.align,
+            tracking: style.tracking * scale,
+            line_height: style.line_height,
+            max_width: style.max_width.map(|w| w * scale),
+            font_path: style.font_path,
+            mono: style.mono,
+            tabular: style.tabular,
+        };
+        let layout = layout_text(content, &scaled_style, true);
+        let grad_min_x = xform.tx + layout.min_x;
+        let grad_min_y = xform.ty + layout.min_y;
+        let grad_w = (layout.max_x - layout.min_x).max(1.0);
+        let grad_h = (layout.max_y - layout.min_y).max(1.0);
+        let total_chars = layout.total_chars.max(1) as f32;
+
+        // Optional crisp drop shadow
+        if let Some(sh) = shadow {
+            let sh_fill = Fill::solid(sh.color);
+            if sh.blur > 0.8 {
+                let mut sh_buf = FrameBuffer::new(fb.width, fb.height);
+                for g in &layout.glyphs {
+                    let rev_alpha = glyph_reveal_alpha(g.char_index, total_chars, reveal);
+                    if rev_alpha <= 1e-4 {
+                        continue;
+                    }
+                    if let Some(ref mask) = g.mask {
+                        let dx = (xform.tx + g.x + sh.dx).floor() as i32 + mask.x;
+                        let dy = (xform.ty + g.baseline_y + sh.dy).round() as i32 + mask.y;
+                        blit_mask_with_fill(
+                            &mut sh_buf,
+                            mask,
+                            dx,
+                            dy,
+                            &sh_fill,
+                            grad_min_x,
+                            grad_min_y,
+                            grad_w,
+                            grad_h,
+                            opacity * rev_alpha,
+                            BlendMode::Normal,
+                        );
+                    }
+                }
+                blur_framebuffer(&mut sh_buf, sh.blur);
+                composite_over(fb, &sh_buf, BlendMode::Normal);
+            } else {
+                for g in &layout.glyphs {
+                    let rev_alpha = glyph_reveal_alpha(g.char_index, total_chars, reveal);
+                    if rev_alpha <= 1e-4 {
+                        continue;
+                    }
+                    if let Some(ref mask) = g.mask {
+                        let dx = (xform.tx + g.x + sh.dx).floor() as i32 + mask.x;
+                        let dy = (xform.ty + g.baseline_y + sh.dy).round() as i32 + mask.y;
+                        blit_mask_with_fill(
+                            fb,
+                            mask,
+                            dx,
+                            dy,
+                            &sh_fill,
+                            grad_min_x,
+                            grad_min_y,
+                            grad_w,
+                            grad_h,
+                            opacity * rev_alpha,
+                            BlendMode::Normal,
+                        );
+                    }
+                }
+            }
+        }
+
+        for g in &layout.glyphs {
+            let rev_alpha = glyph_reveal_alpha(g.char_index, total_chars, reveal);
+            if rev_alpha <= 1e-4 {
+                continue;
+            }
+            if let Some(ref mask) = g.mask {
+                let dx = (xform.tx + g.x).floor() as i32 + mask.x;
+                let dy = (xform.ty + g.baseline_y).round() as i32 + mask.y;
+                blit_mask_with_fill(
+                    fb,
+                    mask,
+                    dx,
+                    dy,
+                    fill,
+                    grad_min_x,
+                    grad_min_y,
+                    grad_w,
+                    grad_h,
+                    opacity * rev_alpha,
+                    blend,
+                );
+            }
+        }
+    } else {
+        // General path: render into local buffer, optionally blur, then affine-sample into fb.
+        let layout = layout_text(content, style, true);
+        let pad = (blur * 2.0 + 16.0).ceil() as i32;
+        let lx0 = layout.min_x.floor() as i32 - pad;
+        let ly0 = layout.min_y.floor() as i32 - pad;
+        let lw = ((layout.max_x.ceil() as i32 + pad) - lx0).clamp(1, 4096) as u32;
+        let lh = ((layout.max_y.ceil() as i32 + pad) - ly0).clamp(1, 4096) as u32;
+        let mut local_fb = FrameBuffer::new(lw, lh);
+        let total_chars = layout.total_chars.max(1) as f32;
+        let grad_w = (layout.max_x - layout.min_x).max(1.0);
+        let grad_h = (layout.max_y - layout.min_y).max(1.0);
+        for g in &layout.glyphs {
+            let rev_alpha = glyph_reveal_alpha(g.char_index, total_chars, reveal);
+            if rev_alpha <= 1e-4 {
+                continue;
+            }
+            if let Some(ref mask) = g.mask {
+                let dx = g.x.floor() as i32 + mask.x - lx0;
+                let dy = g.baseline_y.round() as i32 + mask.y - ly0;
+                blit_mask_with_fill(
+                    &mut local_fb,
+                    mask,
+                    dx,
+                    dy,
+                    fill,
+                    layout.min_x - lx0 as f32,
+                    layout.min_y - ly0 as f32,
+                    grad_w,
+                    grad_h,
+                    rev_alpha,
+                    BlendMode::Normal,
+                );
+            }
+        }
+        if blur > 0.5 {
+            blur_framebuffer(&mut local_fb, blur);
+        }
+        blit_framebuffer_xform(fb, &local_fb, xform, lx0 as f32, ly0 as f32, opacity, blend);
+    }
+}
+
+#[inline]
+fn glyph_reveal_alpha(char_index: usize, total_chars: f32, reveal: f32) -> f32 {
+    if reveal >= 0.999 {
+        return 1.0;
+    }
+    let pos = char_index as f32 / total_chars;
+    let window = (1.5 / total_chars).max(0.05);
+    ((reveal - pos) / window).clamp(0.0, 1.0)
+}
+
+/// Affine-transform and bilinear-composite a local `src` framebuffer whose top-left is at `(origin_x, origin_y)`.
+pub fn blit_framebuffer_xform(
+    fb: &mut FrameBuffer,
+    src: &FrameBuffer,
+    xform: Affine2D,
+    origin_x: f32,
+    origin_y: f32,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    let Some(inv) = xform.inverse() else { return };
+    let (bx0, by0, bx1, by1) = xform.transform_aabb(
+        origin_x,
+        origin_y,
+        origin_x + src.width as f32,
+        origin_y + src.height as f32,
+    );
+    let x0 = (bx0.floor() as i32).max(0);
+    let y0 = (by0.floor() as i32).max(0);
+    let x1 = (bx1.ceil() as i32).min(fb.width as i32 - 1);
+    let y1 = (by1.ceil() as i32).min(fb.height as i32 - 1);
+    let inv_w = 1.0 / src.width.max(1) as f32;
+    let inv_h = 1.0 / src.height.max(1) as f32;
+
+    for py in y0..=y1 {
+        let fpy = py as f32 + 0.5;
+        for px in x0..=x1 {
+            let (lx, ly) = inv.transform_point(px as f32 + 0.5, fpy);
+            let sx = lx - origin_x;
+            let sy = ly - origin_y;
+            if sx >= 0.0 && sy >= 0.0 && sx < src.width as f32 && sy < src.height as f32 {
+                let c = src.sample_bilinear(sx * inv_w, sy * inv_h).scale_alpha(opacity);
+                if c.a > 1e-4 {
+                    fb.blend_pixel(px, py, c, blend);
+                }
             }
         }
     }

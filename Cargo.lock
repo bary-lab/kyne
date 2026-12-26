@@ -57,11 +57,11 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "kyne-audio"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "kyne-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kyne-core",
  "kyne-cpu",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "kyne-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -78,19 +78,24 @@ dependencies = [
 
 [[package]]
 name = "kyne-cpu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kyne-core",
+ "kyne-vector",
  "png",
 ]
 
 [[package]]
 name = "kyne-encode"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "kyne-vector"
-version = "0.2.0"
+version = "0.3.0"
+dependencies = [
+ "kyne-core",
+ "ttf-parser",
+]
 
 [[package]]
 name = "memchr"
@@ -208,6 +213,12 @@ dependencies = [
  "quote",
  "unicode-ident",
 ]
+
+[[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "unicode-ident"
