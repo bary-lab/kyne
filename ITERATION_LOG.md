@@ -385,3 +385,18 @@
   - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
   - `kyne eval` on all 3 flagship showcases: **ALL PASSED (`0` issues, `0.0 ms` A/V drift, `0` text/pill clips)**.
 - **Next-Round Plan (`v2.0.0`)**: Production Release Candidate — bump workspace to `2.0.0`, re-render final flagship Contact Sheets (`docs/assets/showcase_{01,02,03}_final.png`) and 1080p60 MP4s, inspect all 3 final Contact Sheets via `read_file`, author world-class open-source bilingual [`README.md`](./README.md) and [`README_ZH.md`](./README_ZH.md), and run final hygiene checks (`git status`, no remote, `bary` untouched)!
+
+---
+
+## `v2.0.0` — World-Class Open-Source Production Release (25 Local Releases · Full Visual QA · Bilingual Docs)
+- **Changes**:
+  - Bumped workspace to `2.0.0` across all 7 acyclic Rust 2024 crates (`kyne-core`, `kyne-vector`, `kyne-audio`, `kyne-cpu`, `kyne-gpu`, `kyne-encode`, `kyne-cli`).
+  - Re-rendered and visually inspected via `read_file` all 3 final flagship 1080p60 Contact Sheets (`docs/assets/showcase_01_final.png`, `docs/assets/showcase_02_final.png`, `docs/assets/showcase_03_final.png`) and re-rendered & AVFoundation-verified all 3 full 6.0s (`360`-frame) H.264 + AAC MP4 deliverables.
+  - Authored complete, launch-ready bilingual documentation: [`README.md`](./README.md) (English) and [`README_ZH.md`](./README_ZH.md) (简体中文) integrating all visual showcases, same-machine A/B benchmark charts & side-by-side decoded MP4 comparisons, CLI & Slim 5-tool MCP guides, and `bary` 3D pipeline docs.
+- **Final Hard-Threshold Scorecard (100% Passed)**:
+  - **`kyne-lite` binary size (`release-lite`)**: **`969 KiB` (`992,192 B`)** (`<= 1.5 MB` hard cap — **35% below limit**, zero GPU, zero Chromium/Node/Python/FFmpeg).
+  - **`kyne` GPU binary size (`release-lite`)**: **`2.33 MiB` (`2,444,624 B`)** (`<= 5.0 MB` hard cap — **53% below limit**, full `wgpu 30` Metal/Vulkan/DX12).
+  - **Same-machine A/B performance (Apple M5, 1080p60 180f)**: **`220.6 fps` (`0.816 s`, `222.7 MB` RSS)** — **`23.3×` faster**, **`11.7×` less RAM**, **`13.5×` faster cold start**, and **`392.6×` smaller** than **Remotion 4** (`9.5 fps`, `2,614 MB` RSS, `915 MiB`); even `969 KiB` pure-CPU `kyne-lite` (`27.4 fps`) beats Remotion by **`2.88×`**!
+  - **AI-Native Closed Loop**: `< 1,000`-token `KYNE_SPEC` (tested), Slim 5-tool MCP stdio JSON-RPC server `< 1,000`-token schema (tested + stdio fuzzed), deterministic 5-axis `eval --autofix` (tested + all 3 flagship showcases pass with `0` issues).
+  - **Tests & Lints**: `RUSTFLAGS="-D warnings" cargo test --workspace` (**31/31 passed**), `cargo test -p kyne-cli --no-default-features` (**8/8 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - **Strict Local-Only & Isolation Compliance**: `25` clean local annotated tags (`v0.1.0` through `v2.0.0`), zero git remotes, zero pushes, zero modifications to `/Users/shuai/Desktop/FE/WorkSpace/bary`.
