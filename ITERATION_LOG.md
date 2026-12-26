@@ -107,3 +107,22 @@
 - **Next-Round Weaknesses to Eliminate (`v0.8.0`)**:
   - Move film grain into perceptual sRGB space for silky analog micro-texture with clean deep blacks.
   - Optimize GPU pipeline with dynamic-offset single-`CommandEncoder` submission, tight-bbox cached overlay uploads, GPU-native particles shader, and full CPU post-processing parity (ACES/AgX/bloom/vignette/grain/chroma/letterbox/transitions) in `kyne-lite`.
+
+---
+
+## `v0.8.0` — Single-Submit GPU Pipeline, Perceptual Film Grain, GPU Bokeh Particles & CPU Cinema Parity
+- **Changes**:
+  - Upgraded `kyne-gpu` to a dynamic-offset uniform ring buffer submitting all frame compute passes + readback copy in a **single `CommandEncoder`**, paired with tight-bbox overlay rasterization (`render_layer_tight_rgba8`) and cross-frame overlay patch caching.
+  - Added GPU-native procedural bokeh `particles` compute kernel (`mode == 4u`).
+  - Moved film grain into perceptual sRGB space with triangular anti-banding dithering, eliminating dark-shadow grain noise completely.
+  - Added full CPU cinema post-processing & transitions (`kyne-cpu::post`) so `kyne-lite` matches `kyne` GPU on ACES/AgX, bloom, vignette, chromatic aberration, grain, letterbox, and transitions.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **19/19 passed (0 warnings)**; GPU unit test dropped `0.32s -> 0.04s` (**8× faster**).
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Sizes (`release-lite` arm64):
+    - **`kyne-lite` = `871 KiB` (`892,064 B`)** (budget `<= 1.5 MB`).
+    - **`kyne` (full GPU) = `2.24 MiB` (`2,344,416 B`)** (budget `<= 5.0 MB`).
+  - 1080p60 Metal GPU render speed nearly doubled (`16.5 fps -> 29.1 fps` WITH 42 bokeh particles + backdrop blur + 2-pass bloom + ACES + H.264/AAC).
+  - Visual Inspection (`docs/assets/v08_gpu_check.png`): obsidian velvet blacks, zero grain snow, silky glowing bokeh behind frosted glass, razor-sharp bilingual typography.
+- **Next-Round Weaknesses to Eliminate (`v0.9.0`)**:
+  - `chart` layers are parsed by DSL but not yet rendered. Need editorial-grade animated charts (`bar_race` with smooth rank swapping, `line`, `area`, `donut`, `kpi` rolling counter) with tabular numerals, gridlines, value pills, and timeline scrubbers.

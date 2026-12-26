@@ -3,7 +3,12 @@ use kyne_core::{
     Affine2D, BlendMode, EvaluatedLayer, Fill, GradeConfig, LayerKind, Scene, ToneMap,
     TransitionKind, evaluate_scene,
 };
-use kyne_cpu::{FrameBuffer, compositor::render_single_layer_into};
+use kyne_cpu::{FrameBuffer, compositor::render_layer_tight_rgba8};
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+const UNIFORM_SLOT_BYTES: u64 = 512; // >= 256-byte minUniformBufferOffsetAlignment & > sizeof(GpuUniforms)=320
+const MAX_PASSES_PER_FRAME: usize = 256;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -36,6 +41,15 @@ impl Default for GpuUniforms {
     }
 }
 
+#[derive(Clone)]
+struct CachedPatch {
+    ox: i32,
+    oy: i32,
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+}
+
 pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -43,15 +57,17 @@ pub struct GpuRenderer {
     bind_group_layout: wgpu::BindGroupLayout,
     width: u32,
     height: u32,
-    uniform_buf: wgpu::Buffer,
+    uniform_ring: wgpu::Buffer,
     fb_a: wgpu::Buffer,
     fb_b: wgpu::Buffer,
     fb_c: wgpu::Buffer,
     overlay_buf: wgpu::Buffer,
+    overlay_capacity_bytes: usize,
     out_rgba8: wgpu::Buffer,
     readback_buf: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     adapter_name: String,
+    patch_cache: HashMap<u64, CachedPatch>,
 }
 
 impl GpuRenderer {
@@ -97,8 +113,10 @@ impl GpuRenderer {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                        has_dynamic_offset: true,
+                        min_binding_size: wgpu::BufferSize::new(
+                            std::mem::size_of::<GpuUniforms>() as u64,
+                        ),
                     },
                     count: None,
                 },
@@ -125,15 +143,24 @@ impl GpuRenderer {
             cache: None,
         });
 
-        let uniform_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("kyne-uniform"),
-            size: std::mem::size_of::<GpuUniforms>() as u64,
+        let uniform_ring = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("kyne-uniform-ring"),
+            size: UNIFORM_SLOT_BYTES * MAX_PASSES_PER_FRAME as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
+        let overlay_capacity_bytes =
+            ((width.max(1) as usize) * (height.max(1) as usize) * 4 * 2).max(4 * 1024 * 1024);
         let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_buf, bind_group) =
-            create_frame_resources(&device, &bind_group_layout, &uniform_buf, width, height);
+            create_frame_resources(
+                &device,
+                &bind_group_layout,
+                &uniform_ring,
+                width,
+                height,
+                overlay_capacity_bytes,
+            );
 
         Ok(Self {
             device,
@@ -142,15 +169,17 @@ impl GpuRenderer {
             bind_group_layout,
             width,
             height,
-            uniform_buf,
+            uniform_ring,
             fb_a,
             fb_b,
             fb_c,
             overlay_buf,
+            overlay_capacity_bytes,
             out_rgba8,
             readback_buf,
             bind_group,
             adapter_name,
+            patch_cache: HashMap::new(),
         })
     }
 
@@ -162,13 +191,16 @@ impl GpuRenderer {
         if self.width == width && self.height == height {
             return;
         }
+        let overlay_capacity_bytes =
+            ((width.max(1) as usize) * (height.max(1) as usize) * 4 * 2).max(4 * 1024 * 1024);
         let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_buf, bind_group) =
             create_frame_resources(
                 &self.device,
                 &self.bind_group_layout,
-                &self.uniform_buf,
+                &self.uniform_ring,
                 width,
                 height,
+                overlay_capacity_bytes,
             );
         self.width = width;
         self.height = height;
@@ -176,12 +208,14 @@ impl GpuRenderer {
         self.fb_b = fb_b;
         self.fb_c = fb_c;
         self.overlay_buf = overlay_buf;
+        self.overlay_capacity_bytes = overlay_capacity_bytes;
         self.out_rgba8 = out_rgba8;
         self.readback_buf = readback_buf;
         self.bind_group = bind_group;
+        self.patch_cache.clear();
     }
 
-    /// Render a frame directly on GPU to packed sRGB RGBA8 bytes (`width * height * 4`).
+    /// Render a frame directly on GPU in a SINGLE batched command submission!
     pub fn render_frame_rgba8(&mut self, scene: &Scene, frame_index: u32) -> Result<Vec<u8>, String> {
         self.ensure_size(scene.canvas.width, scene.canvas.height);
         let fps = scene.canvas.fps.max(1) as f32;
@@ -192,27 +226,28 @@ impl GpuRenderer {
             1
         };
 
+        let mut passes: Vec<GpuUniforms> = Vec::with_capacity(32);
+        let mut overlay_arena: Vec<u8> = Vec::new();
+
         let eval_center = evaluate_scene(scene, base_t);
         if samples == 1 {
-            self.render_subframe(scene, base_t);
+            self.record_subframe(scene, base_t, &mut passes, &mut overlay_arena);
         } else {
-            // Reset accumulation buffer fb_b
-            self.dispatch_uniform(self.base_uniform(13));
+            passes.push(self.base_uniform(13));
             let shutter_dur = (scene.canvas.shutter_angle / 360.0) / fps;
             let weight = 1.0 / samples as f32;
             for s in 0..samples {
                 let frac = (s as f32 + 0.5) / samples as f32 - 0.5;
                 let t = (base_t + frac * shutter_dur).clamp(0.0, scene.canvas.duration);
-                self.render_subframe(scene, t);
+                self.record_subframe(scene, t, &mut passes, &mut overlay_arena);
                 let mut acc_u = self.base_uniform(6);
                 acc_u.grade2[3] = weight;
-                self.dispatch_uniform(acc_u);
+                passes.push(acc_u);
             }
-            // Copy fb_b -> fb_a
-            self.dispatch_uniform(self.base_uniform(12));
+            passes.push(self.base_uniform(12));
         }
 
-        // Apply active GPU transitions
+        // Active GPU transitions
         for tr in &scene.transitions {
             if base_t >= tr.start && base_t <= tr.end {
                 let dur = (tr.end - tr.start).max(1e-4);
@@ -228,47 +263,98 @@ impl GpuRenderer {
                     TransitionKind::Glitch => 6.0,
                 };
                 if kind_id >= 1.0 {
-                    self.dispatch_uniform(self.base_uniform(18)); // snapshot fb_a -> fb_c
+                    passes.push(self.base_uniform(18));
                     let mut tu = self.base_uniform(17);
                     tu.extra = [kind_id, prog, 0.0, 0.0];
-                    self.dispatch_uniform(tu);
+                    passes.push(tu);
                 }
             }
         }
 
-        // GPU Anamorphic HDR Bloom (multi-pass Gaussian extract -> H anamorphic -> V -> additive combine)
+        // GPU Anamorphic HDR Bloom
         if eval_center.grade.bloom_intensity > 1e-4 {
             let mut ext = self.base_uniform(9);
             ext.geom1[2] = eval_center.grade.bloom_threshold;
-            self.dispatch_uniform(ext);
+            passes.push(ext);
 
-            // 2-pass separable bloom for wide cinema halation
             for radius in [14.0f32, 28.0f32] {
                 let mut bh = self.base_uniform(14);
                 bh.geom1[0] = radius;
                 bh.geom1[1] = eval_center.grade.bloom_anamorphic.max(0.5);
-                self.dispatch_uniform(bh);
+                passes.push(bh);
 
                 let mut bv = self.base_uniform(15);
                 bv.geom1[0] = radius;
-                self.dispatch_uniform(bv);
+                passes.push(bv);
             }
 
             let mut comb = self.base_uniform(10);
             comb.geom1[3] = eval_center.grade.bloom_intensity;
-            self.dispatch_uniform(comb);
+            passes.push(comb);
         }
 
-        // Cinema Post-Processing + ACES/AgX + Grain + Chroma + Letterbox + Pack RGBA8
-        self.dispatch_post_grade(&eval_center.grade, frame_index);
+        // Cinema Post-Processing + Perceptual Grain + Dither + RGBA8 pack
+        passes.push(self.build_post_grade(&eval_center.grade, frame_index));
 
-        // Readback packed RGBA8 buffer
-        let byte_size = (self.width as u64) * (self.height as u64) * 4;
+        // Grow overlay GPU buffer if needed for heavy multi-image scenes
+        if overlay_arena.len() > self.overlay_capacity_bytes {
+            let new_cap = overlay_arena.len().next_power_of_two();
+            let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_buf, bind_group) =
+                create_frame_resources(
+                    &self.device,
+                    &self.bind_group_layout,
+                    &self.uniform_ring,
+                    self.width,
+                    self.height,
+                    new_cap,
+                );
+            self.fb_a = fb_a;
+            self.fb_b = fb_b;
+            self.fb_c = fb_c;
+            self.overlay_buf = overlay_buf;
+            self.overlay_capacity_bytes = new_cap;
+            self.out_rgba8 = out_rgba8;
+            self.readback_buf = readback_buf;
+            self.bind_group = bind_group;
+        }
+
+        // Upload packed overlay arena ONCE
+        if !overlay_arena.is_empty() {
+            self.queue.write_buffer(&self.overlay_buf, 0, &overlay_arena);
+        }
+
+        // Upload ALL pass uniforms into uniform_ring in ONE write_buffer!
+        let pass_count = passes.len().min(MAX_PASSES_PER_FRAME);
+        let mut ring_bytes = vec![0u8; pass_count * UNIFORM_SLOT_BYTES as usize];
+        for (i, u) in passes.iter().take(pass_count).enumerate() {
+            let dst = i * UNIFORM_SLOT_BYTES as usize;
+            let src = bytemuck::bytes_of(u);
+            ring_bytes[dst..dst + src.len()].copy_from_slice(src);
+        }
+        self.queue.write_buffer(&self.uniform_ring, 0, &ring_bytes);
+
+        // Execute EVERY pass + readback copy inside ONE SINGLE CommandEncoder!
+        let wg_x = self.width.div_ceil(16);
+        let wg_y = self.height.div_ceil(16);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("kyne-readback-enc"),
+                label: Some("kyne-frame-enc"),
             });
+        {
+            let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("kyne-frame-passes"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&self.pipeline);
+            for i in 0..pass_count {
+                let dyn_offset = (i as u32) * (UNIFORM_SLOT_BYTES as u32);
+                cpass.set_bind_group(0, &self.bind_group, &[dyn_offset]);
+                cpass.dispatch_workgroups(wg_x, wg_y, 1);
+            }
+        }
+
+        let byte_size = (self.width as u64) * (self.height as u64) * 4;
         encoder.copy_buffer_to_buffer(&self.out_rgba8, 0, &self.readback_buf, 0, byte_size);
         self.queue.submit(Some(encoder.finish()));
 
@@ -310,24 +396,35 @@ impl GpuRenderer {
         Ok(FrameBuffer::from_rgba8_bytes(self.width, self.height, &rgba))
     }
 
-    fn render_subframe(&mut self, scene: &Scene, t: f32) {
+    fn record_subframe(
+        &mut self,
+        scene: &Scene,
+        t: f32,
+        passes: &mut Vec<GpuUniforms>,
+        overlay_arena: &mut Vec<u8>,
+    ) {
         let eval = evaluate_scene(scene, t);
 
-        // 1. GPU Background pass
+        // Background pass
         let mut bg_u = self.base_uniform(0);
         pack_fill(&scene.canvas.background, &mut bg_u);
-        self.dispatch_uniform(bg_u);
+        passes.push(bg_u);
 
-        // 2. Layers in z-order
         for ev in &eval.layers {
             if !ev.layer.is_visible_at(t, scene.canvas.duration) || ev.world_opacity <= 1e-4 {
                 continue;
             }
-            self.dispatch_layer(ev, t);
+            self.record_layer(ev, t, passes, overlay_arena);
         }
     }
 
-    fn dispatch_layer(&mut self, ev: &EvaluatedLayer, t: f32) {
+    fn record_layer(
+        &mut self,
+        ev: &EvaluatedLayer,
+        t: f32,
+        passes: &mut Vec<GpuUniforms>,
+        overlay_arena: &mut Vec<u8>,
+    ) {
         let layer = &ev.layer;
         let xform = ev.world_transform;
         let opacity = ev.world_opacity;
@@ -348,20 +445,18 @@ impl GpuRenderer {
                 let r = radius.clamp(0.0, hw.min(hh));
                 let px_scale = xform.approx_scale();
 
-                // True GPU glassmorphism frosted backdrop blur!
                 if layer.backdrop_blur > 0.5 {
-                    self.dispatch_uniform(self.base_uniform(18)); // snapshot fb_a -> fb_c
+                    passes.push(self.base_uniform(18));
                     let mut bh = self.base_uniform(19);
                     bh.geom1[0] = layer.backdrop_blur;
-                    self.dispatch_uniform(bh);
+                    passes.push(bh);
                     let mut bv = self.base_uniform(20);
                     bv.geom1[0] = layer.backdrop_blur;
-                    self.dispatch_uniform(bv);
-
+                    passes.push(bv);
                     let mut mix_u = self.base_uniform(21);
                     pack_inv(&inv, px_scale, opacity, &mut mix_u);
                     mix_u.geom0 = [hw, hh, r, 0.0];
-                    self.dispatch_uniform(mix_u);
+                    passes.push(mix_u);
                 }
 
                 let mut u = self.base_uniform(1);
@@ -379,7 +474,7 @@ impl GpuRenderer {
                     let c = sh.color.to_linear();
                     u.shadow_col = [c.r, c.g, c.b, c.a];
                 }
-                self.dispatch_uniform(u);
+                passes.push(u);
             }
             LayerKind::Circle {
                 radius,
@@ -411,7 +506,7 @@ impl GpuRenderer {
                         let c = sh.color.to_linear();
                         u.shadow_col = [c.r, c.g, c.b, c.a];
                     }
-                    self.dispatch_uniform(u);
+                    passes.push(u);
                 } else {
                     let mut u = self.base_uniform(2);
                     u.blend = blend_id;
@@ -429,7 +524,7 @@ impl GpuRenderer {
                         let c = st.color.to_linear();
                         u.stroke_col = [c.r, c.g, c.b, c.a];
                     }
-                    self.dispatch_uniform(u);
+                    passes.push(u);
                 }
             }
             LayerKind::Line { x2, y2, stroke } if layer.blur <= 0.5 => {
@@ -443,25 +538,56 @@ impl GpuRenderer {
                 u.geom1[0] = stroke.width;
                 let c = stroke.color.to_linear();
                 u.stroke_col = [c.r, c.g, c.b, c.a];
-                self.dispatch_uniform(u);
+                passes.push(u);
+            }
+            LayerKind::Particles { w, h, config } => {
+                let Some(inv) = xform.inverse() else { return };
+                let mut u = self.base_uniform(4);
+                u.blend = blend_id;
+                pack_inv(&inv, xform.approx_scale(), opacity, &mut u);
+                u.geom0 = [*w, *h, config.count as f32, (config.seed % 10_000) as f32];
+                u.geom1 = [config.min_radius, config.max_radius, config.speed, t];
+                let c = config.color.to_linear();
+                u.stroke_col = [c.r, c.g, c.b, c.a];
+                passes.push(u);
             }
             _ => {
-                // Hybrid GPU+Vector path: rasterize crisp text/SVG/chart/image/sequence/blurred
-                // layer via our exact analytical rasterizer & upload tightly to GPU for compositing!
-                let mut scratch = FrameBuffer::new(self.width, self.height);
-                render_single_layer_into(&mut scratch, ev, t);
-                let rgba = scratch.to_rgba8_bytes();
-                self.queue.write_buffer(&self.overlay_buf, 0, &rgba);
-                let mut u = self.base_uniform(5);
-                u.blend = blend_id;
-                u.inv1[3] = 1.0; // opacity already baked into scratch
-                u.extra = [0.0, 0.0, self.width as f32, self.height as f32];
-                self.dispatch_uniform(u);
+                // Tight-bbox cached overlay rasterization (40x smaller than full 1080p!)
+                let cache_key = overlay_cache_key(ev, t);
+                let patch = if let Some(key) = cache_key
+                    && let Some(hit) = self.patch_cache.get(&key)
+                {
+                    Some(hit.clone())
+                } else if let Some((ox, oy, w, h, rgba)) =
+                    render_layer_tight_rgba8(ev, self.width, self.height, t)
+                {
+                    let p = CachedPatch { ox, oy, w, h, rgba };
+                    if let Some(key) = cache_key {
+                        if self.patch_cache.len() > 256 {
+                            self.patch_cache.clear();
+                        }
+                        self.patch_cache.insert(key, p.clone());
+                    }
+                    Some(p)
+                } else {
+                    None
+                };
+
+                if let Some(p) = patch {
+                    let base_u32_offset = (overlay_arena.len() / 4) as f32;
+                    overlay_arena.extend_from_slice(&p.rgba);
+                    let mut u = self.base_uniform(5);
+                    u.blend = blend_id;
+                    u.inv1[3] = 1.0;
+                    u.geom0[0] = base_u32_offset;
+                    u.extra = [p.ox as f32, p.oy as f32, p.w as f32, p.h as f32];
+                    passes.push(u);
+                }
             }
         }
     }
 
-    fn dispatch_post_grade(&self, g: &GradeConfig, frame_index: u32) {
+    fn build_post_grade(&self, g: &GradeConfig, frame_index: u32) -> GpuUniforms {
         let mut u = self.base_uniform(11);
         let tm = match g.tone_map {
             ToneMap::None => 0.0,
@@ -470,8 +596,13 @@ impl GpuRenderer {
         };
         u.grade0 = [tm, g.exposure, g.contrast, g.saturation];
         u.grade1 = [g.temperature, g.tint, g.vignette, g.grain];
-        u.grade2 = [g.chromatic_aberration, g.letterbox, frame_index as f32 + 1.0, 1.0];
-        self.dispatch_uniform(u);
+        u.grade2 = [
+            g.chromatic_aberration,
+            g.letterbox,
+            frame_index as f32 + 1.0,
+            1.0,
+        ];
+        u
     }
 
     fn base_uniform(&self, mode: u32) -> GpuUniforms {
@@ -482,25 +613,65 @@ impl GpuRenderer {
             ..Default::default()
         }
     }
+}
 
-    fn dispatch_uniform(&self, uniform: GpuUniforms) {
-        self.queue
-            .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniform));
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("kyne-pass-enc"),
-            });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("kyne-compute-pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.dispatch_workgroups(self.width.div_ceil(16), self.height.div_ceil(16), 1);
+fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ev.layer.id.hash(&mut h);
+    ev.world_transform.a.to_bits().hash(&mut h);
+    ev.world_transform.b.to_bits().hash(&mut h);
+    ev.world_transform.c.to_bits().hash(&mut h);
+    ev.world_transform.d.to_bits().hash(&mut h);
+    ev.world_transform.tx.to_bits().hash(&mut h);
+    ev.world_transform.ty.to_bits().hash(&mut h);
+    ev.world_opacity.to_bits().hash(&mut h);
+    ev.layer.blur.to_bits().hash(&mut h);
+    match &ev.layer.kind {
+        LayerKind::Text {
+            content,
+            size,
+            weight,
+            reveal,
+            ..
+        } => {
+            1u8.hash(&mut h);
+            content.hash(&mut h);
+            size.to_bits().hash(&mut h);
+            weight.hash(&mut h);
+            reveal.to_bits().hash(&mut h);
+            Some(h.finish())
         }
-        self.queue.submit(Some(encoder.finish()));
+        LayerKind::Svg { source, w, h: hh, .. } => {
+            2u8.hash(&mut h);
+            source.hash(&mut h);
+            w.to_bits().hash(&mut h);
+            hh.to_bits().hash(&mut h);
+            Some(h.finish())
+        }
+        LayerKind::Image { src, w, h: hh, .. } => {
+            3u8.hash(&mut h);
+            src.hash(&mut h);
+            w.to_bits().hash(&mut h);
+            hh.to_bits().hash(&mut h);
+            Some(h.finish())
+        }
+        LayerKind::Sequence {
+            dir,
+            fps,
+            speed,
+            loop_seq,
+            ..
+        } => {
+            4u8.hash(&mut h);
+            dir.hash(&mut h);
+            let local_t = (t - ev.layer.start).max(0.0) * speed.max(0.01);
+            let raw_idx = (local_t * fps.max(1.0)).floor() as u32;
+            raw_idx.hash(&mut h);
+            loop_seq.hash(&mut h);
+            Some(h.finish())
+        }
+        LayerKind::Chart { .. } => None, // charts animate continuously every frame
+        _ => None,
     }
 }
 
@@ -521,9 +692,10 @@ fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
 fn create_frame_resources(
     device: &wgpu::Device,
     bgl: &wgpu::BindGroupLayout,
-    uniform_buf: &wgpu::Buffer,
+    uniform_ring: &wgpu::Buffer,
     width: u32,
     height: u32,
+    overlay_capacity_bytes: usize,
 ) -> (
     wgpu::Buffer,
     wgpu::Buffer,
@@ -557,7 +729,7 @@ fn create_frame_resources(
     });
     let overlay_buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("kyne-overlay"),
-        size: rgba8_bytes,
+        size: overlay_capacity_bytes as u64,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -580,7 +752,11 @@ fn create_frame_resources(
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: uniform_buf.as_entire_binding(),
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: uniform_ring,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(std::mem::size_of::<GpuUniforms>() as u64),
+                }),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
@@ -620,7 +796,12 @@ fn pack_fill(fill: &Fill, u: &mut GpuUniforms) {
             u.stop0 = color.to_linear_straight();
         }
         Fill::LinearGradient { angle_deg, stops } => {
-            u.fill_meta = [1.0, angle_deg.to_radians(), stops.len().min(4) as f32, u.fill_meta[3]];
+            u.fill_meta = [
+                1.0,
+                angle_deg.to_radians(),
+                stops.len().min(4) as f32,
+                u.fill_meta[3],
+            ];
             pack_stops(stops, u);
         }
         Fill::RadialGradient { stops } => {
@@ -666,6 +847,7 @@ mod tests {
             r#"
             canvas 640x360 @60 dur=1.0
             preset apple-dark
+            particles dust w=640 h=360 count=32 color=#93C5FDAA
             circle glow x=320 y=180 r=110 fill=radial(#6366F1,#06080E00) blend=screen
             rect card x=320 y=180 w=380 h=180 r=24 fill=#111827CC stroke=#FFFFFF33:1.5 backdrop_blur=16 shadow=0:12:32:#000000AA
             text h1 "GPU Metal 极速" x=320 y=180 size=42 weight=700 fill=#FFFFFF
@@ -681,6 +863,9 @@ mod tests {
             .iter()
             .filter(|px| px[0] > 30 || px[1] > 30 || px[2] > 30)
             .count();
-        assert!(non_black > 5000, "expected vivid GPU output, got {non_black} lit px");
+        assert!(
+            non_black > 5000,
+            "expected vivid GPU output, got {non_black} lit px"
+        );
     }
 }

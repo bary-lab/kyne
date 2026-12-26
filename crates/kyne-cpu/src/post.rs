@@ -1,0 +1,278 @@
+use crate::framebuffer::{FrameBuffer, blur_framebuffer};
+use kyne_core::{GradeConfig, LinearRgba, ToneMap, Transition, TransitionKind, linear_to_srgb, srgb_to_linear};
+
+/// Apply cinema post-processing (bloom, chromatic aberration, color grade, ACES/AgX,
+/// vignette, perceptual grain, letterbox) on CPU so `kyne-lite` matches `kyne` GPU quality.
+pub fn apply_cpu_post_grade(fb: &mut FrameBuffer, g: &GradeConfig, frame_index: u32) {
+    let w = fb.width as usize;
+    let h = fb.height as usize;
+    if w == 0 || h == 0 {
+        return;
+    }
+
+    // 1. Anamorphic Bloom (bright-pass extract -> separable blur -> additive blend)
+    if g.bloom_intensity > 1e-4 {
+        let mut bloom = FrameBuffer::new(fb.width, fb.height);
+        let thresh = g.bloom_threshold;
+        let knee = (thresh * 0.5).max(1e-4);
+        for (dst, &src) in bloom.pixels.iter_mut().zip(fb.pixels.iter()) {
+            let luma = src.luma();
+            let soft = (luma - thresh + knee).clamp(0.0, 2.0 * knee);
+            let soft_c = (soft * soft) / (4.0 * knee);
+            let contrib = (luma - thresh).max(soft_c) / luma.max(1e-5);
+            if contrib > 0.0 {
+                *dst = LinearRgba::new(src.r * contrib, src.g * contrib, src.b * contrib, 1.0);
+            }
+        }
+        blur_framebuffer(&mut bloom, 18.0 * g.bloom_anamorphic.clamp(0.5, 2.0));
+        let intensity = g.bloom_intensity;
+        for (dst, &glow) in fb.pixels.iter_mut().zip(bloom.pixels.iter()) {
+            dst.r += glow.r * intensity;
+            dst.g += glow.g * intensity;
+            dst.b += glow.b * intensity;
+        }
+    }
+
+    // 2. Chromatic Aberration (subtle radial R/B shift)
+    if g.chromatic_aberration > 1e-5 {
+        let snap = fb.pixels.clone();
+        let fw = w as f32;
+        let fh = h as f32;
+        for y in 0..h {
+            let v = (y as f32 + 0.5) / fh;
+            for x in 0..w {
+                let u = (x as f32 + 0.5) / fw;
+                let dx = (u - 0.5) * g.chromatic_aberration * fw;
+                let dy = (v - 0.5) * g.chromatic_aberration * fh;
+                let rx = ((x as f32 + dx).round() as i32).clamp(0, w as i32 - 1) as usize;
+                let ry = ((y as f32 + dy).round() as i32).clamp(0, h as i32 - 1) as usize;
+                let bx = ((x as f32 - dx).round() as i32).clamp(0, w as i32 - 1) as usize;
+                let by = ((y as f32 - dy).round() as i32).clamp(0, h as i32 - 1) as usize;
+                let idx = y * w + x;
+                fb.pixels[idx].r = snap[ry * w + rx].r;
+                fb.pixels[idx].b = snap[by * w + bx].b;
+            }
+        }
+    }
+
+    let need_grade = g.tone_map != ToneMap::None
+        || (g.exposure - 1.0).abs() > 1e-4
+        || (g.contrast - 1.0).abs() > 1e-4
+        || (g.saturation - 1.0).abs() > 1e-4
+        || g.temperature.abs() > 1e-4
+        || g.tint.abs() > 1e-4
+        || g.vignette > 1e-4
+        || g.grain > 1e-4
+        || g.letterbox > 1.0;
+
+    if !need_grade {
+        return;
+    }
+
+    let fw = w as f32;
+    let fh = h as f32;
+    let cur_aspect = fw / fh.max(1.0);
+    let lb_bar = if g.letterbox > cur_aspect {
+        (fh - fw / g.letterbox) * 0.5
+    } else {
+        0.0
+    };
+
+    for y in 0..h {
+        let py = y as f32 + 0.5;
+        let in_bar = lb_bar > 0.0 && (py < lb_bar || py > fh - lb_bar);
+        let v = py / fh;
+        let row = &mut fb.pixels[y * w..(y + 1) * w];
+        for (x, px) in row.iter_mut().enumerate() {
+            if in_bar {
+                *px = LinearRgba::new(0.0, 0.0, 0.0, 1.0);
+                continue;
+            }
+            let mut r = px.r * g.exposure * (1.0 + g.temperature * 0.14);
+            let mut g_ch = px.g * g.exposure * (1.0 + g.tint * 0.10);
+            let mut b = px.b * g.exposure * (1.0 - g.temperature * 0.14);
+
+            if (g.contrast - 1.0).abs() > 1e-3 {
+                r = ((r - 0.18) * g.contrast + 0.18).max(0.0);
+                g_ch = ((g_ch - 0.18) * g.contrast + 0.18).max(0.0);
+                b = ((b - 0.18) * g.contrast + 0.18).max(0.0);
+            }
+            if (g.saturation - 1.0).abs() > 1e-3 {
+                let luma = 0.2126 * r + 0.7152 * g_ch + 0.0722 * b;
+                r = (luma + (r - luma) * g.saturation).max(0.0);
+                g_ch = (luma + (g_ch - luma) * g.saturation).max(0.0);
+                b = (luma + (b - luma) * g.saturation).max(0.0);
+            }
+
+            match g.tone_map {
+                ToneMap::None => {}
+                ToneMap::Aces => {
+                    r = aces_ch(r);
+                    g_ch = aces_ch(g_ch);
+                    b = aces_ch(b);
+                }
+                ToneMap::Agx => {
+                    let out = agx_rgb(r, g_ch, b);
+                    r = out[0];
+                    g_ch = out[1];
+                    b = out[2];
+                }
+            }
+
+            if g.vignette > 1e-4 {
+                let u = (x as f32 + 0.5) / fw;
+                let dx = (u - 0.5) * 1.25;
+                let dy = v - 0.5;
+                let d2 = dx * dx + dy * dy;
+                let vig = (1.0 - g.vignette * d2 * 1.4).clamp(0.15, 1.0);
+                r *= vig;
+                g_ch *= vig;
+                b *= vig;
+            }
+
+            // Perceptual sRGB film grain (smooth analog texture without harsh dark-shadow snow!)
+            if g.grain > 1e-4 {
+                let n = (hash_noise(x as u32, y as u32, frame_index) - 0.5) * g.grain;
+                let sr = (linear_to_srgb(r) + n).clamp(0.0, 1.0);
+                let sg = (linear_to_srgb(g_ch) + n).clamp(0.0, 1.0);
+                let sb = (linear_to_srgb(b) + n).clamp(0.0, 1.0);
+                r = srgb_to_linear(sr);
+                g_ch = srgb_to_linear(sg);
+                b = srgb_to_linear(sb);
+            }
+
+            *px = LinearRgba::new(r, g_ch, b, 1.0);
+        }
+    }
+}
+
+/// Apply active CPU transitions matching GPU transition shader behavior.
+pub fn apply_cpu_transitions(fb: &mut FrameBuffer, transitions: &[Transition], t: f32) {
+    let w = fb.width as usize;
+    let h = fb.height as usize;
+    if w == 0 || h == 0 {
+        return;
+    }
+    for tr in transitions {
+        if t < tr.start || t > tr.end {
+            continue;
+        }
+        let prog = ((t - tr.start) / (tr.end - tr.start).max(1e-4)).clamp(0.0, 1.0);
+        match tr.kind {
+            TransitionKind::ZoomBlur => {
+                let snap = fb.pixels.clone();
+                let strength = (prog * std::f32::consts::PI).sin() * 0.045;
+                let fw = w as f32;
+                let fh = h as f32;
+                for y in 0..h {
+                    let v = (y as f32 + 0.5) / fh;
+                    for x in 0..w {
+                        let u = (x as f32 + 0.5) / fw;
+                        let du = u - 0.5;
+                        let dv = v - 0.5;
+                        let mut acc = LinearRgba::TRANSPARENT;
+                        for s in 0..8 {
+                            let f = (s as f32 / 7.0 - 0.5) * strength;
+                            let sx = ((u - du * f).clamp(0.0, 0.999) * fw) as usize;
+                            let sy = ((v - dv * f).clamp(0.0, 0.999) * fh) as usize;
+                            let c = snap[sy * w + sx];
+                            acc.r += c.r * 0.125;
+                            acc.g += c.g * 0.125;
+                            acc.b += c.b * 0.125;
+                            acc.a += c.a * 0.125;
+                        }
+                        fb.pixels[y * w + x] = acc;
+                    }
+                }
+            }
+            TransitionKind::Glitch => {
+                let snap = fb.pixels.clone();
+                let str_amt = (prog * std::f32::consts::PI).sin();
+                for y in 0..h {
+                    let band = ((y as f32 / h as f32) * 28.0).floor() as u32;
+                    let jit = (hash_noise(band, (prog * 30.0) as u32, 7) - 0.5) * 0.06 * str_amt * w as f32;
+                    for x in 0..w {
+                        let rx = ((x as f32 + jit * 1.4).round() as i32).clamp(0, w as i32 - 1) as usize;
+                        let gx = ((x as f32 + jit * 0.3).round() as i32).clamp(0, w as i32 - 1) as usize;
+                        let bx = ((x as f32 - jit * 1.2).round() as i32).clamp(0, w as i32 - 1) as usize;
+                        fb.pixels[y * w + x] = LinearRgba::new(
+                            snap[y * w + rx].r,
+                            snap[y * w + gx].g,
+                            snap[y * w + bx].b,
+                            1.0,
+                        );
+                    }
+                }
+            }
+            TransitionKind::Radial => {
+                let aspect = w as f32 / h as f32;
+                let rad = prog * 1.15;
+                for y in 0..h {
+                    let dy = (y as f32 + 0.5) / h as f32 - 0.5;
+                    for x in 0..w {
+                        let dx = ((x as f32 + 0.5) / w as f32 - 0.5) * aspect;
+                        let d = dx.hypot(dy);
+                        let m = 1.0 - smoothstep(rad - 0.08, rad + 0.08, d);
+                        let p = &mut fb.pixels[y * w + x];
+                        p.r *= m;
+                        p.g *= m;
+                        p.b *= m;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[inline]
+fn aces_ch(x: f32) -> f32 {
+    let x = x.max(0.0);
+    ((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)).clamp(0.0, 1.0)
+}
+
+fn agx_rgb(r: f32, g: f32, b: f32) -> [f32; 3] {
+    let c = [r.max(0.0), g.max(0.0), b.max(0.0)];
+    let inset = [
+        0.842_479_06 * c[0] + 0.078_433_6 * c[1] + 0.079_223_75 * c[2],
+        0.042_328_24 * c[0] + 0.878_468_64 * c[1] + 0.079_166_13 * c[2],
+        0.042_375_65 * c[0] + 0.078_433_6 * c[1] + 0.879_143 * c[2],
+    ];
+    let mut fitted = [0.0f32; 3];
+    for i in 0..3 {
+        let lv = ((inset[i].max(1e-6).log2() + 12.473_93) / 16.5).clamp(0.0, 1.0);
+        let x2 = lv * lv;
+        let x4 = x2 * x2;
+        fitted[i] = (15.5 * x4 * x2 - 40.14 * x4 * lv + 31.96 * x4 - 6.868 * x2 * lv
+            + 0.4298 * x2
+            + 0.1191 * lv
+            - 0.00232)
+            .clamp(0.0, 1.0);
+    }
+    let out_srgb = [
+        (1.196_879 * fitted[0] - 0.098_020_88 * fitted[1] - 0.099_029_74 * fitted[2]).clamp(0.0, 1.0),
+        (-0.052_896_85 * fitted[0] + 1.151_903_1 * fitted[1] - 0.098_961_18 * fitted[2]).clamp(0.0, 1.0),
+        (-0.052_971_63 * fitted[0] - 0.098_043_45 * fitted[1] + 1.151_073_7 * fitted[2]).clamp(0.0, 1.0),
+    ];
+    [
+        srgb_to_linear(out_srgb[0]),
+        srgb_to_linear(out_srgb[1]),
+        srgb_to_linear(out_srgb[2]),
+    ]
+}
+
+#[inline]
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0).max(1e-5)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[inline]
+fn hash_noise(x: u32, y: u32, frame: u32) -> f32 {
+    let mut h = x
+        .wrapping_mul(374_761_393)
+        .wrapping_add(y.wrapping_mul(668_265_263))
+        .wrapping_add(frame.wrapping_mul(2_246_822_519));
+    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+    ((h ^ (h >> 16)) & 0xFFFF) as f32 / 65535.0
+}

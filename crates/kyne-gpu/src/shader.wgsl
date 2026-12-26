@@ -303,8 +303,49 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
+    if (u.mode == 4u) {
+        // GPU-Native Procedural Bokeh / Ambient Particles
+        // geom0 = (w, h, count, seed_f), geom1 = (min_r, max_r, speed, time), stroke_col = premul color
+        let pw = u.geom0.x;
+        let ph = u.geom0.y;
+        let count = u32(clamp(u.geom0.z, 0.0, 200.0));
+        let seed = u.geom0.w;
+        let min_r = u.geom1.x;
+        let max_r = u.geom1.y;
+        let speed = u.geom1.z;
+        let time = u.geom1.w;
+        let lp = inv_xform(px);
+        let hw = pw * 0.5;
+        let hh = ph * 0.5;
+        let opacity = u.inv1.w;
+        var acc = vec4<f32>(0.0);
+
+        for (var i = 0u; i < count; i = i + 1u) {
+            let fi = f32(i);
+            let u0 = hash21(vec2<f32>(fi * 1.13 + seed, 17.3));
+            let v0 = hash21(vec2<f32>(fi * 2.41 + seed, 53.7));
+            let rf = hash21(vec2<f32>(fi * 3.77 + seed, 91.1));
+            let ph_ang = hash21(vec2<f32>(fi * 5.19 + seed, 11.9)) * 6.2831853;
+            let spd = 0.4 + hash21(vec2<f32>(fi * 7.03 + seed, 29.3)) * 1.2;
+            let rad = mix(min_r, max_r, rf);
+            let raw_y = v0 * ph - time * speed * spd;
+            let dy_pos = raw_y - floor(raw_y / max(ph, 1.0)) * ph - hh;
+            let dx_pos = u0 * pw - hw + sin(time * 0.8 + ph_ang) * (12.0 + rad * 1.5);
+            let d = length(lp - vec2<f32>(dx_pos, dy_pos)) / max(rad, 0.5);
+            if (d < 1.4) {
+                let pulse = 0.55 + 0.45 * sin(time * 1.6 + ph_ang);
+                let soft = pow((1.4 - d) / 1.4, 2.0) * pulse * opacity;
+                acc += u.stroke_col * soft;
+            }
+        }
+        if (acc.a > 1e-5) {
+            fb_a[idx] = blend_over(acc, fb_a[idx], u.blend);
+        }
+        return;
+    }
+
     if (u.mode == 5u) {
-        // Composite uploaded sRGB RGBA8 overlay (from CPU vector/text/SVG/chart/image/sequence)
+        // Composite uploaded sRGB RGBA8 tight overlay patch at offset geom0.x (in u32 pixels)
         let ox = u.extra.x;
         let oy = u.extra.y;
         let ow = u.extra.z;
@@ -312,7 +353,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (px.x >= ox && px.y >= oy && px.x < ox + ow && px.y < oy + oh) {
             let sx = u32(px.x - ox);
             let sy = u32(px.y - oy);
-            let sidx = sy * u32(ow) + sx;
+            let base_off = u32(u.geom0.x);
+            let sidx = base_off + sy * u32(ow) + sx;
             let src = unpack_srgb_premul(overlay_rgba[sidx]) * u.inv1.w;
             if (src.a > 1e-5) {
                 fb_a[idx] = blend_over(src, fb_a[idx], u.blend);
@@ -439,15 +481,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             col *= v;
         }
 
-        // Subtle temporal cinema film grain
-        let grain = u.grade1.w;
-        if (grain > 1e-4) {
-            let n = hash21(vec2<f32>(f32(gid.x), f32(gid.y)) + vec2<f32>(u.grade2.z * 73.1, u.grade2.z * 19.7)) - 0.5;
-            col = max(vec3<f32>(0.0), col + vec3<f32>(n * grain));
-        }
-
         // Anamorphic cinema letterbox matte (e.g. 2.39:1)
         let lb = u.grade2.y;
+        var in_bar = false;
         if (lb > 1.0) {
             let cur_aspect = dims.x / max(dims.y, 1.0);
             if (lb > cur_aspect) {
@@ -455,11 +491,27 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
                 let bar = (dims.y - active_h) * 0.5;
                 if (px.y < bar || px.y > dims.y - bar) {
                     col = vec3<f32>(0.0);
+                    in_bar = true;
                 }
             }
         }
 
-        out_rgba8[idx] = pack_rgba8(vec4<f32>(col, 1.0));
+        // Convert linear -> perceptual sRGB, then apply perceptual film grain + anti-banding dither!
+        var srgb = vec3<f32>(lin_to_srgb(col.r), lin_to_srgb(col.g), lin_to_srgb(col.b));
+        if (!in_bar) {
+            let n1 = hash21(vec2<f32>(f32(gid.x), f32(gid.y)) + vec2<f32>(u.grade2.z * 73.1, u.grade2.z * 19.7));
+            let n2 = hash21(vec2<f32>(f32(gid.x) + 17.0, f32(gid.y) + 31.0) + vec2<f32>(u.grade2.z * 41.3, u.grade2.z * 89.1));
+            let tri = n1 + n2 - 1.0; // triangular noise in [-1, 1]
+            let grain = u.grade1.w;
+            // Subtle dither (0.5/255) eliminates dark gradient banding + perceptual cinema grain
+            let delta = tri * (grain * 0.5 + 0.0019);
+            srgb = clamp(srgb + vec3<f32>(delta), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+
+        let r8 = u32(clamp(srgb.r * 255.0 + 0.5, 0.0, 255.0));
+        let g8 = u32(clamp(srgb.g * 255.0 + 0.5, 0.0, 255.0));
+        let b8 = u32(clamp(srgb.b * 255.0 + 0.5, 0.0, 255.0));
+        out_rgba8[idx] = r8 | (g8 << 8u) | (b8 << 16u) | (255u << 24u);
         return;
     }
 

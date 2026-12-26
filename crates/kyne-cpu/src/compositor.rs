@@ -1,5 +1,6 @@
 use crate::assets::{list_sequence_frames, load_cached_image};
 use crate::framebuffer::{FrameBuffer, blur_framebuffer};
+use crate::post::{apply_cpu_post_grade, apply_cpu_transitions};
 use kyne_core::{
     Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, LayerKind, Scene, Shadow, Stroke,
     evaluate_scene,
@@ -18,25 +19,30 @@ pub fn render_frame(scene: &Scene, frame_index: u32) -> FrameBuffer {
         1
     };
 
-    if samples == 1 {
-        return render_frame_at_time(scene, base_t);
-    }
-
-    let shutter_dur = (scene.canvas.shutter_angle / 360.0) / fps;
-    let mut accum = FrameBuffer::new(scene.canvas.width, scene.canvas.height);
-    let weight = 1.0 / samples as f32;
-    for s in 0..samples {
-        let frac = (s as f32 + 0.5) / samples as f32 - 0.5;
-        let t = (base_t + frac * shutter_dur).clamp(0.0, scene.canvas.duration);
-        let sub = render_frame_at_time(scene, t);
-        for (acc, &px) in accum.pixels.iter_mut().zip(sub.pixels.iter()) {
-            acc.r += px.r * weight;
-            acc.g += px.g * weight;
-            acc.b += px.b * weight;
-            acc.a += px.a * weight;
+    let mut fb = if samples == 1 {
+        render_frame_at_time(scene, base_t)
+    } else {
+        let shutter_dur = (scene.canvas.shutter_angle / 360.0) / fps;
+        let mut accum = FrameBuffer::new(scene.canvas.width, scene.canvas.height);
+        let weight = 1.0 / samples as f32;
+        for s in 0..samples {
+            let frac = (s as f32 + 0.5) / samples as f32 - 0.5;
+            let t = (base_t + frac * shutter_dur).clamp(0.0, scene.canvas.duration);
+            let sub = render_frame_at_time(scene, t);
+            for (acc, &px) in accum.pixels.iter_mut().zip(sub.pixels.iter()) {
+                acc.r += px.r * weight;
+                acc.g += px.g * weight;
+                acc.b += px.b * weight;
+                acc.a += px.a * weight;
+            }
         }
-    }
-    accum
+        accum
+    };
+
+    let eval_center = evaluate_scene(scene, base_t);
+    apply_cpu_transitions(&mut fb, &scene.transitions, base_t);
+    apply_cpu_post_grade(&mut fb, &eval_center.grade, frame_index);
+    fb
 }
 
 pub fn render_frame_at_time(scene: &Scene, t: f32) -> FrameBuffer {
@@ -87,6 +93,95 @@ pub fn render_frames_parallel(scene: &Scene, frame_indices: &[u32]) -> Vec<Frame
 
 pub fn render_single_layer_into(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
     render_evaluated_layer(fb, ev, t);
+}
+
+/// Rasterize a single layer into a tight clipped bounding patch `(ox, oy, w, h, rgba8)` for
+/// minimal-bandwidth GPU overlay upload (typically 20x-60x smaller than a full 1080p frame!).
+pub fn render_layer_tight_rgba8(
+    ev: &EvaluatedLayer,
+    canvas_w: u32,
+    canvas_h: u32,
+    t: f32,
+) -> Option<(i32, i32, u32, u32, Vec<u8>)> {
+    let bounds = estimate_layer_screen_bounds(ev, canvas_w, canvas_h)?;
+    let (x0, y0, x1, y1) = bounds;
+    let w = (x1 - x0).max(0) as u32;
+    let h = (y1 - y0).max(0) as u32;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut shifted_ev = ev.clone();
+    shifted_ev.world_transform =
+        Affine2D::translate(-(x0 as f32), -(y0 as f32)).concat(ev.world_transform);
+    let mut patch = FrameBuffer::new(w, h);
+    render_evaluated_layer(&mut patch, &shifted_ev, t);
+    Some((x0, y0, w, h, patch.to_rgba8_bytes()))
+}
+
+fn estimate_layer_screen_bounds(
+    ev: &EvaluatedLayer,
+    canvas_w: u32,
+    canvas_h: u32,
+) -> Option<(i32, i32, i32, i32)> {
+    let layer = &ev.layer;
+    let pad = (layer.blur * 2.5
+        + layer
+            .shadow
+            .map_or(0.0, |s| s.blur * 2.5 + s.dx.abs() + s.dy.abs())
+        + 14.0)
+        .ceil();
+    let local_rect = match &layer.kind {
+        LayerKind::Text {
+            content,
+            size,
+            weight,
+            align,
+            tracking,
+            line_height,
+            max_width,
+            font,
+            mono,
+            tabular,
+            ..
+        } => {
+            if content.is_empty() {
+                return None;
+            }
+            let style = TextStyle {
+                size: *size,
+                weight: *weight,
+                align: *align,
+                tracking: *tracking,
+                line_height: *line_height,
+                max_width: *max_width,
+                font_path: font.as_deref(),
+                mono: *mono,
+                tabular: *tabular,
+            };
+            let m = layout_text(content, &style, false);
+            (m.min_x - *size * 0.25, m.min_y - *size * 0.25, m.max_x + *size * 0.25, m.max_y + *size * 0.25)
+        }
+        LayerKind::Svg { w, h, .. }
+        | LayerKind::Image { w, h, .. }
+        | LayerKind::Sequence { w, h, .. }
+        | LayerKind::Chart { w, h, .. }
+        | LayerKind::Rect { w, h, .. } => (-*w * 0.5, -*h * 0.5, *w * 0.5, *h * 0.5),
+        LayerKind::Circle { radius, .. } => (-*radius, -*radius, *radius, *radius),
+        _ => return Some((0, 0, canvas_w as i32, canvas_h as i32)),
+    };
+
+    let (bx0, by0, bx1, by1) =
+        ev.world_transform
+            .transform_aabb(local_rect.0, local_rect.1, local_rect.2, local_rect.3);
+    let x0 = ((bx0 - pad).floor() as i32).max(0);
+    let y0 = ((by0 - pad).floor() as i32).max(0);
+    let x1 = ((bx1 + pad).ceil() as i32).min(canvas_w as i32);
+    let y1 = ((by1 + pad).ceil() as i32).min(canvas_h as i32);
+    if x1 <= x0 || y1 <= y0 {
+        None
+    } else {
+        Some((x0, y0, x1, y1))
+    }
 }
 
 fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
