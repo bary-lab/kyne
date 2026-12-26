@@ -144,3 +144,19 @@
   - Visual Inspection (`docs/assets/v09_chart_sheet.png`, rendered 4-frame 1080p sheet in `291 ms`): smooth rank overtaking, crisp bilingual labels, gradient bars look great; noted minor polish items for `v1.3.0` (unify decimal formatting on ticks/values, slightly larger tick labels & extra bottom margin below timeline scrubber).
 - **Next-Round Weaknesses to Eliminate (`v0.10.0`)**:
   - Need seamless `bary` 3D sequence ingestion enhancements (bilinear frame cross-fade interpolation for silky 30fps→60fps motion, optional depth/vignette integration, cinema lower-third & kinetic subtitle helper) and real 3D cinema frames rendered read-only via `bary`.
+
+---
+
+## `v0.10.0` — `bary` 3D Cinema Sequence Ingestion & Sub-Frame Blended Interpolation
+- **Changes**:
+  - Upgraded `LayerKind::Sequence` in `kyne-cpu` and `kyne-gpu` with smooth fractional sub-frame linear-light cross-blending (`draw_image_layer_blended`) so 24fps/30fps 3D sequences from `bary` glide smoothly inside 60fps master timelines without frame-doubling judder.
+  - Added read-only ecosystem generator script [`examples/generate_bary_3d_sequence.py`](./examples/generate_bary_3d_sequence.py) invoking `bary-pro` strictly read-only to produce 24 photorealistic 1280×720 OIDN-denoised Swiss Chronometer camera-orbit frames (`38,593` tris) locally for Showcase 3.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **20/20 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Sizes (`release-lite` arm64):
+    - **`kyne-lite` = `887 KiB` (`908,640 B`)** (budget `<= 1.5 MB`).
+    - **`kyne` (full GPU) = `2.24 MiB` (`2,344,480 B`)** (budget `<= 5.0 MB`).
+  - Visual Inspection of raw `bary` source plate (`frame_0012.png`): crisp sapphire dispersion, rose-gold bezel, blued-steel hairspring, and Nero marble veining verified.
+- **Next-Round Weaknesses to Eliminate (`v0.11.0`)**:
+  - Missing the AI-native closed loop! Need deterministic `eval --autofix` (detecting & auto-fixing black frames, silent audio tracks, text clipping / safe-area / overlap violations, A/V sync drift, and overexposure / highlight clipping) AND the Slim 5-tool MCP stdio JSON-RPC 2.0 server (`< 1,000` tokens verified!).

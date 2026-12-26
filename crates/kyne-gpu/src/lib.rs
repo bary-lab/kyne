@@ -665,8 +665,9 @@ fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
             4u8.hash(&mut h);
             dir.hash(&mut h);
             let local_t = (t - ev.layer.start).max(0.0) * speed.max(0.01);
-            let raw_idx = (local_t * fps.max(1.0)).floor() as u32;
-            raw_idx.hash(&mut h);
+            // Quantize sub-frame interpolation phase to 1/8th steps for smooth 30->60fps caching
+            let q = (local_t * fps.max(1.0) * 8.0).round() as u32;
+            q.hash(&mut h);
             loop_seq.hash(&mut h);
             Some(h.finish())
         }

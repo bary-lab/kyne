@@ -287,14 +287,14 @@ dependencies = [
 
 [[package]]
 name = "kyne-audio"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "kyne-core",
 ]
 
 [[package]]
 name = "kyne-cli"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "kyne-audio",
  "kyne-core",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "kyne-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "kyne-cpu"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "kyne-core",
  "kyne-vector",
@@ -323,14 +323,14 @@ dependencies = [
 
 [[package]]
 name = "kyne-encode"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "kyne-audio",
 ]
 
 [[package]]
 name = "kyne-gpu"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bytemuck",
  "kyne-core",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "kyne-vector"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "kyne-core",
  "ttf-parser",
