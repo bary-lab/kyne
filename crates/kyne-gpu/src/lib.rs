@@ -67,10 +67,12 @@ pub struct GpuRenderer {
     overlay_buf: wgpu::Buffer,
     overlay_capacity_bytes: usize,
     out_rgba8: wgpu::Buffer,
-    readback_buf: wgpu::Buffer,
+    readback_bufs: [wgpu::Buffer; 2],
     bind_group: wgpu::BindGroup,
     adapter_name: String,
     patch_cache: HashMap<u64, CachedPatch>,
+    last_overlay_hash: u64,
+    last_overlay_len: usize,
 }
 
 impl GpuRenderer {
@@ -154,8 +156,8 @@ impl GpuRenderer {
         });
 
         let overlay_capacity_bytes =
-            ((width.max(1) as usize) * (height.max(1) as usize) * 4 * 2).max(4 * 1024 * 1024);
-        let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_buf, bind_group) =
+            ((width.max(1) as usize) * (height.max(1) as usize) * 4 * 2).max(16 * 1024 * 1024);
+        let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_bufs, bind_group) =
             create_frame_resources(
                 &device,
                 &bind_group_layout,
@@ -179,10 +181,12 @@ impl GpuRenderer {
             overlay_buf,
             overlay_capacity_bytes,
             out_rgba8,
-            readback_buf,
+            readback_bufs,
             bind_group,
             adapter_name,
             patch_cache: HashMap::new(),
+            last_overlay_hash: 0,
+            last_overlay_len: 0,
         })
     }
 
@@ -195,8 +199,8 @@ impl GpuRenderer {
             return;
         }
         let overlay_capacity_bytes =
-            ((width.max(1) as usize) * (height.max(1) as usize) * 4 * 2).max(4 * 1024 * 1024);
-        let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_buf, bind_group) =
+            ((width.max(1) as usize) * (height.max(1) as usize) * 4 * 2).max(16 * 1024 * 1024);
+        let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_bufs, bind_group) =
             create_frame_resources(
                 &self.device,
                 &self.bind_group_layout,
@@ -213,14 +217,126 @@ impl GpuRenderer {
         self.overlay_buf = overlay_buf;
         self.overlay_capacity_bytes = overlay_capacity_bytes;
         self.out_rgba8 = out_rgba8;
-        self.readback_buf = readback_buf;
+        self.readback_bufs = readback_bufs;
         self.bind_group = bind_group;
         self.patch_cache.clear();
+        self.last_overlay_hash = 0;
+        self.last_overlay_len = 0;
     }
 
-    /// Render a frame directly on GPU in a SINGLE batched command submission!
+    /// Stream an entire sequence of frames using double-buffered async GPU readback
+    /// (frame `i+1` executes on Metal GPU concurrently while frame `i` maps & hands off to VideoToolbox!).
+    pub fn render_frames_streaming<F>(
+        &mut self,
+        scene: &Scene,
+        total_frames: u32,
+        mut on_frame: F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(Vec<u8>) -> Result<(), String>,
+    {
+        if total_frames == 0 {
+            return Ok(());
+        }
+        self.ensure_size(scene.canvas.width, scene.canvas.height);
+
+        struct PendingReadback {
+            slot: usize,
+            sub: wgpu::SubmissionIndex,
+            rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+        }
+        let mut pending: Option<PendingReadback> = None;
+
+        for fi in 0..total_frames {
+            let slot = (fi as usize) & 1;
+            let sub = self.submit_frame_to_slot(scene, fi, slot);
+
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.readback_bufs[slot]
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |res| {
+                    let _ = tx.send(res);
+                });
+
+            if let Some(prev) = pending.take() {
+                let _ = self.device.poll(wgpu::PollType::Wait {
+                    submission_index: Some(prev.sub),
+                    timeout: None,
+                });
+                prev.rx
+                    .recv()
+                    .map_err(|e| format!("gpu map recv: {e}"))?
+                    .map_err(|e| format!("gpu map err: {e}"))?;
+                let bytes = {
+                    let view = self.readback_bufs[prev.slot]
+                        .slice(..)
+                        .get_mapped_range()
+                        .map_err(|e| format!("gpu mapped range: {e}"))?;
+                    view.to_vec()
+                };
+                self.readback_bufs[prev.slot].unmap();
+                on_frame(bytes)?;
+            }
+
+            pending = Some(PendingReadback { slot, sub, rx });
+        }
+
+        if let Some(last) = pending {
+            let _ = self.device.poll(wgpu::PollType::Wait {
+                submission_index: Some(last.sub),
+                timeout: None,
+            });
+            last.rx
+                .recv()
+                .map_err(|e| format!("gpu map recv: {e}"))?
+                .map_err(|e| format!("gpu map err: {e}"))?;
+            let bytes = {
+                let view = self.readback_bufs[last.slot]
+                    .slice(..)
+                    .get_mapped_range()
+                    .map_err(|e| format!("gpu mapped range: {e}"))?;
+                view.to_vec()
+            };
+            self.readback_bufs[last.slot].unmap();
+            on_frame(bytes)?;
+        }
+
+        Ok(())
+    }
+
+    /// Render a single frame directly on GPU to packed sRGB RGBA8 bytes (`width * height * 4`).
     pub fn render_frame_rgba8(&mut self, scene: &Scene, frame_index: u32) -> Result<Vec<u8>, String> {
         self.ensure_size(scene.canvas.width, scene.canvas.height);
+        self.submit_frame_to_slot(scene, frame_index, 0);
+
+        let slice = self.readback_bufs[0].slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+        rx.recv()
+            .map_err(|e| format!("gpu map recv: {e}"))?
+            .map_err(|e| format!("gpu map err: {e}"))?;
+
+        let data = slice
+            .get_mapped_range()
+            .map_err(|e| format!("gpu mapped range: {e}"))?;
+        let out = data.to_vec();
+        drop(data);
+        self.readback_bufs[0].unmap();
+        Ok(out)
+    }
+
+    fn submit_frame_to_slot(
+        &mut self,
+        scene: &Scene,
+        frame_index: u32,
+        readback_slot: usize,
+    ) -> wgpu::SubmissionIndex {
         let fps = scene.canvas.fps.max(1) as f32;
         let base_t = frame_index as f32 / fps;
         let samples = if scene.canvas.shutter_angle > 1.0 && scene.canvas.motion_samples > 1 {
@@ -231,10 +347,17 @@ impl GpuRenderer {
 
         let mut passes: Vec<GpuUniforms> = Vec::with_capacity(32);
         let mut overlay_arena: Vec<u8> = Vec::new();
+        let mut overlay_hasher = std::collections::hash_map::DefaultHasher::new();
 
         let eval_center = evaluate_scene(scene, base_t);
         if samples == 1 {
-            self.record_subframe(scene, base_t, &mut passes, &mut overlay_arena);
+            self.record_subframe(
+                scene,
+                base_t,
+                &mut passes,
+                &mut overlay_arena,
+                &mut overlay_hasher,
+            );
         } else {
             passes.push(self.base_uniform(13));
             let shutter_dur = (scene.canvas.shutter_angle / 360.0) / fps;
@@ -242,7 +365,13 @@ impl GpuRenderer {
             for s in 0..samples {
                 let frac = (s as f32 + 0.5) / samples as f32 - 0.5;
                 let t = (base_t + frac * shutter_dur).clamp(0.0, scene.canvas.duration);
-                self.record_subframe(scene, t, &mut passes, &mut overlay_arena);
+                self.record_subframe(
+                    scene,
+                    t,
+                    &mut passes,
+                    &mut overlay_arena,
+                    &mut overlay_hasher,
+                );
                 let mut acc_u = self.base_uniform(6);
                 acc_u.grade2[3] = weight;
                 passes.push(acc_u);
@@ -274,7 +403,7 @@ impl GpuRenderer {
             }
         }
 
-        // Quarter-Resolution GPU Anamorphic HDR Bloom (64x faster than full-res + creamier wide halation!)
+        // Quarter-Resolution GPU Anamorphic HDR Bloom
         let qw = self.width.div_ceil(4).max(1);
         let qh = self.height.div_ceil(4).max(1);
         if eval_center.grade.bloom_intensity > 1e-4 {
@@ -308,7 +437,7 @@ impl GpuRenderer {
         // Grow overlay GPU buffer if needed for heavy multi-image scenes
         if overlay_arena.len() > self.overlay_capacity_bytes {
             let new_cap = overlay_arena.len().next_power_of_two();
-            let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_buf, bind_group) =
+            let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_bufs, bind_group) =
                 create_frame_resources(
                     &self.device,
                     &self.bind_group_layout,
@@ -323,16 +452,22 @@ impl GpuRenderer {
             self.overlay_buf = overlay_buf;
             self.overlay_capacity_bytes = new_cap;
             self.out_rgba8 = out_rgba8;
-            self.readback_buf = readback_buf;
+            self.readback_bufs = readback_bufs;
             self.bind_group = bind_group;
+            self.last_overlay_hash = 0;
+            self.last_overlay_len = 0;
         }
 
-        // Upload packed overlay arena ONCE
-        if !overlay_arena.is_empty() {
+        // Skip redundant GPU overlay uploads when all overlay contents & offsets match previous frame!
+        let ov_hash = overlay_hasher.finish();
+        if !overlay_arena.is_empty()
+            && (ov_hash != self.last_overlay_hash || overlay_arena.len() != self.last_overlay_len)
+        {
             self.queue.write_buffer(&self.overlay_buf, 0, &overlay_arena);
+            self.last_overlay_hash = ov_hash;
+            self.last_overlay_len = overlay_arena.len();
         }
 
-        // Upload ALL pass uniforms into uniform_ring in ONE write_buffer!
         let pass_count = passes.len().min(MAX_PASSES_PER_FRAME);
         let mut ring_bytes = vec![0u8; pass_count * UNIFORM_SLOT_BYTES as usize];
         for (i, u) in passes.iter().take(pass_count).enumerate() {
@@ -342,7 +477,6 @@ impl GpuRenderer {
         }
         self.queue.write_buffer(&self.uniform_ring, 0, &ring_bytes);
 
-        // Execute EVERY pass + readback copy inside ONE SINGLE CommandEncoder!
         let full_wg_x = self.width.div_ceil(16);
         let full_wg_y = self.height.div_ceil(16);
         let q_wg_x = qw.div_ceil(16);
@@ -370,29 +504,14 @@ impl GpuRenderer {
         }
 
         let byte_size = (self.width as u64) * (self.height as u64) * 4;
-        encoder.copy_buffer_to_buffer(&self.out_rgba8, 0, &self.readback_buf, 0, byte_size);
-        self.queue.submit(Some(encoder.finish()));
-
-        let slice = self.readback_buf.slice(..);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
-        let _ = self.device.poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        });
-        rx.recv()
-            .map_err(|e| format!("gpu map recv: {e}"))?
-            .map_err(|e| format!("gpu map err: {e}"))?;
-
-        let data = slice
-            .get_mapped_range()
-            .map_err(|e| format!("gpu mapped range: {e}"))?;
-        let out = data.to_vec();
-        drop(data);
-        self.readback_buf.unmap();
-        Ok(out)
+        encoder.copy_buffer_to_buffer(
+            &self.out_rgba8,
+            0,
+            &self.readback_bufs[readback_slot],
+            0,
+            byte_size,
+        );
+        self.queue.submit(Some(encoder.finish()))
     }
 
     pub fn render_frame_rgb24(&mut self, scene: &Scene, frame_index: u32) -> Result<Vec<u8>, String> {
@@ -417,6 +536,7 @@ impl GpuRenderer {
         t: f32,
         passes: &mut Vec<GpuUniforms>,
         overlay_arena: &mut Vec<u8>,
+        overlay_hasher: &mut std::collections::hash_map::DefaultHasher,
     ) {
         let eval = evaluate_scene(scene, t);
 
@@ -429,7 +549,7 @@ impl GpuRenderer {
             if !ev.layer.is_visible_at(t, scene.canvas.duration) || ev.world_opacity <= 1e-4 {
                 continue;
             }
-            self.record_layer(ev, t, passes, overlay_arena);
+            self.record_layer(ev, t, passes, overlay_arena, overlay_hasher);
         }
     }
 
@@ -439,6 +559,7 @@ impl GpuRenderer {
         t: f32,
         passes: &mut Vec<GpuUniforms>,
         overlay_arena: &mut Vec<u8>,
+        overlay_hasher: &mut std::collections::hash_map::DefaultHasher,
     ) {
         let layer = &ev.layer;
         let xform = ev.world_transform;
@@ -587,6 +708,8 @@ impl GpuRenderer {
                     && let Some(inv) = xform.inverse()
                 {
                     let base0 = (overlay_arena.len() / 4) as f32;
+                    src.hash(overlay_hasher);
+                    (overlay_arena.len()).hash(overlay_hasher);
                     overlay_arena.extend_from_slice(&img.rgba);
                     let (u_scale, v_scale) = compute_fit_uv_scale(img.width, img.height, *w, *h, *fit);
                     let mut u = self.base_uniform(26);
@@ -628,6 +751,8 @@ impl GpuRenderer {
                         && let Some(img0) = load_cached_image_rgba8(p0)
                     {
                         let base0 = (overlay_arena.len() / 4) as f32;
+                        p0.hash(overlay_hasher);
+                        overlay_arena.len().hash(overlay_hasher);
                         overlay_arena.extend_from_slice(&img0.rgba);
                         let mut base1 = 0.0f32;
                         let mut has_b1 = 0.0f32;
@@ -641,6 +766,8 @@ impl GpuRenderer {
                             && img1.height == img0.height
                         {
                             base1 = (overlay_arena.len() / 4) as f32;
+                            p1.hash(overlay_hasher);
+                            overlay_arena.len().hash(overlay_hasher);
                             overlay_arena.extend_from_slice(&img1.rgba);
                             has_b1 = 1.0;
                             mix_f = frac;
@@ -686,6 +813,13 @@ impl GpuRenderer {
 
                 if let Some(p) = patch {
                     let base_u32_offset = (overlay_arena.len() / 4) as f32;
+                    if let Some(k) = cache_key {
+                        k.hash(overlay_hasher);
+                    } else {
+                        // Force upload for continuously-animating chart layers
+                        t.to_bits().hash(overlay_hasher);
+                    }
+                    overlay_arena.len().hash(overlay_hasher);
                     overlay_arena.extend_from_slice(&p.rgba);
                     let mut u = self.base_uniform(5);
                     u.blend = blend_id;
@@ -814,7 +948,7 @@ fn create_frame_resources(
     wgpu::Buffer,
     wgpu::Buffer,
     wgpu::Buffer,
-    wgpu::Buffer,
+    [wgpu::Buffer; 2],
     wgpu::BindGroup,
 ) {
     let px = (width.max(1) as u64) * (height.max(1) as u64);
@@ -851,12 +985,20 @@ fn create_frame_resources(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
-    let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("kyne-readback"),
-        size: rgba8_bytes,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
+    let readback_bufs = [
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("kyne-readback-0"),
+            size: rgba8_bytes,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        }),
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("kyne-readback-1"),
+            size: rgba8_bytes,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        }),
+    ];
 
     let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("kyne-bg"),
@@ -893,7 +1035,15 @@ fn create_frame_resources(
         ],
     });
 
-    (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_buf, bind_group)
+    (
+        fb_a,
+        fb_b,
+        fb_c,
+        overlay_buf,
+        out_rgba8,
+        readback_bufs,
+        bind_group,
+    )
 }
 
 fn compute_fit_uv_scale(

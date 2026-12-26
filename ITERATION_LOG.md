@@ -275,3 +275,18 @@
   - Visual Inspection (`docs/assets/v16_showcase_03_sheet.png`): pixel-identical cinema AgX + 2.4× anamorphic bloom + bilingual subtitles + `bary` 3D orbit.
 - **Next-Round Weaknesses to Eliminate (`v1.7.0`)**:
   - Synchronous per-frame `device.poll(Wait)` drains the Metal GPU queue between consecutive frames, and Showcase 03 re-uploads the same 3.68 MB source PNGs across sub-frames. Implement **double-buffered GPU readback + dedicated persistent GPU sequence frame cache** to push 1080p60 throughput past **100+ fps**!
+
+---
+
+## `v1.7.0` — Double-Buffered Async GPU Readback & Zero-Redundant Overlay Caching
+- **Changes**:
+  - Added double-buffered ping-pong GPU readback (`readback_bufs: [wgpu::Buffer; 2]`) with per-submission `SubmissionIndex` polling (`render_frames_streaming`) overlapping frame `i+1` Metal compute with frame `i` readback & VideoToolbox encoding.
+  - Added per-frame overlay signature hashing (`last_overlay_hash`) skipping redundant `queue.write_buffer` uploads when static/cached overlays & sequence frames haven't changed.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy`: **23/23 passed, 0 warnings**.
+  - **Full 360-frame 1080p60 MP4 Throughput**:
+    - Showcase 01: **`5.78 s` (`62.2 fps`)**.
+    - Showcase 02: **`7.07 s` (`50.9 fps`)** (down from `9.62 s`).
+    - Showcase 03 (`bary` 3D Cinema): **`5.59 s` (`64.4 fps`)** — **`12.8×` faster** than `v1.5.0`!
+- **Next-Round Weaknesses to Eliminate (`v1.8.0`)**:
+  - Profiling shows single-threaded CPU `RGBA8 -> NV12` BT.709 conversion + `8.29 MB/frame` RGBA8 readback caps throughput around ~64 fps. Compute packed BT.709 `NV12` (`3.11 MB/frame`, `2.67×` less readback!) directly on Metal GPU and copy straight into `CVPixelBuffer` planes to blast past **100–160+ fps** at 1080p60!

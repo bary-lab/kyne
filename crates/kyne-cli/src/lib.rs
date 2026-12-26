@@ -184,12 +184,10 @@ pub fn render_scene_to_path(
                 }
                 enc.finish()
             });
-            for fi in 0..total {
-                let rgba = gpu.render_frame_rgba8(scene, fi)?;
-                if tx.send(rgba).is_err() {
-                    break;
-                }
-            }
+            gpu.render_frames_streaming(scene, total, |rgba| {
+                tx.send(rgba)
+                    .map_err(|_| "encoder channel closed".to_string())
+            })?;
             drop(tx);
             enc_handle
                 .join()
