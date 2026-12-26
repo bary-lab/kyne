@@ -1,5 +1,5 @@
 use kyne_audio::mix_scene_audio;
-use kyne_core::{KYNE_SPEC, parse_scene};
+use kyne_core::{KYNE_SPEC, parse_scene, parse_scene_from_path};
 use kyne_cpu::{evaluate_and_autofix, render_frame};
 use kyne_encode::{EncoderBackend, Mp4StreamEncoder};
 use std::io::{BufRead, BufReader, Write};
@@ -333,4 +333,197 @@ fn cross_tier_cpu_vs_gpu_visual_parity() {
         mean_channel_diff < 12.0,
         "CPU vs GPU parity diverged: mean channel diff = {mean_channel_diff:.2}/255"
     );
+}
+
+#[test]
+fn chaos_include_cycle_guard_and_shared_vars() {
+    let dir = std::env::temp_dir().join("kyne_chaos_include");
+    let _ = std::fs::create_dir_all(&dir);
+
+    // 1. Valid include sharing `let` variables across files
+    let brand = dir.join("brand.kyne");
+    let main_ok = dir.join("main_ok.kyne");
+    std::fs::write(
+        &brand,
+        "let brand_accent = #38BDF8\nrect hdr x=320 y=40 w=600 h=24 fill=$brand_accent\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &main_ok,
+        "canvas 640x360 @30 dur=1.0 bg=#090D16\ninclude \"brand.kyne\"\ntext title \"Shared Brand\" x=320 y=180 size=36 fill=$brand_accent\n",
+    )
+    .unwrap();
+    let sc = parse_scene_from_path(&main_ok).expect("valid include parses");
+    assert_eq!(sc.layers.len(), 2, "expected included + main layers");
+
+    // 2. Cyclic include a -> b -> a must error cleanly without stack overflow
+    let cyc_a = dir.join("cyc_a.kyne");
+    let cyc_b = dir.join("cyc_b.kyne");
+    std::fs::write(&cyc_a, "canvas 320x180 @30 dur=1.0\ninclude \"cyc_b.kyne\"\n").unwrap();
+    std::fs::write(&cyc_b, "include \"cyc_a.kyne\"\n").unwrap();
+    let err = parse_scene_from_path(&cyc_a).expect_err("cyclic include must fail cleanly");
+    assert!(
+        err.message.contains("cyclic include"),
+        "expected cyclic include error, got: {err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chaos_v2_features_end_to_end_cpu_and_gpu() {
+    let script = r#"
+    canvas 640x360 @60 dur=1.5 bg=#050816
+    mesh aurora x=320 y=180 w=640 h=360 colors=#050816,#1E1B4B,#0C4A6E,#3B0764 speed=0.8 seed=3
+    grid lines style=lines x=320 y=180 w=640 h=360 spacing=40 thickness=1.0 color=#38BDF824 fade=0.8
+    grid persp style=perspective x=320 y=180 w=640 h=360 spacing=48 thickness=1.0 color=#818CF828 fade=0.85 scroll_y=24
+    text hero "Kinetic Karaoke 中英" x=320 y=96 size=34 weight=700 fill=#94A3B8 highlight=#38BDF8 glow=8:#38BDF8AA stagger=word karaoke=0.6
+    text sub "Baseline Masked Subhead" x=320 y=148 size=20 fill=#CBD5E1 stagger=mask
+    poly hex x=140 y=245 sides=6 r=34 fill=#818CF833 stroke=#818CF8:3.0 trim=0.1..0.85 tip_glow=true
+    svg wire x=320 y=245 w=180 h=40 path="M 10 20 Q 90 2 170 20" stroke=#34D399:3.5 trim=0.0..0.75 tip_glow=true
+    audio_viz eq style=bars x=495 y=245 w=180 h=90 bars=16 fill=linear(90,#38BDF8,#F472B6) mirror=true gain=2.0
+    audio_viz ring style=ring x=320 y=245 w=110 h=110 bars=24 fill=#38BDF8 mirror=true gain=2.0
+    audio_viz scope style=wave x=320 y=322 w=480 h=44 bars=48 fill=#34D399 gain=2.2
+    audio bed synth=pad freq=110 t=0 dur=1.5 vol=-10db
+    audio arp synth=arp freq=261.63 t=0 dur=1.5 vol=-8db
+    "#;
+    let scene = parse_scene(script).expect("v2 showcase scene parses");
+    let cpu_rgba = render_frame(&scene, 45).to_rgba8_bytes();
+    let cpu_lit = cpu_rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] > 40 || px[1] > 40 || px[2] > 40)
+        .count();
+    assert!(cpu_lit > 20_000, "CPU v2 render unexpectedly dark: {cpu_lit}");
+
+    #[cfg(feature = "gpu")]
+    {
+        let mut gpu = kyne_gpu::GpuRenderer::new(640, 360).expect("GPU init");
+        let gpu_rgba = gpu.render_frame_rgba8(&scene, 45).expect("GPU v2 render");
+        let gpu_lit = gpu_rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] > 40 || px[1] > 40 || px[2] > 40)
+            .count();
+        assert!(gpu_lit > 20_000, "GPU v2 render unexpectedly dark: {gpu_lit}");
+    }
+}
+
+#[test]
+fn chaos_smart_reframe_all_aspect_ratios() {
+    let base = parse_scene(
+        r#"
+        canvas 1920x1080 @30 dur=1.0 bg=#090D16
+        mesh bg x=960 y=540 w=1920 h=1080 colors=#090D16,#1E1B4B,#0C4A6E,#311042
+        rect card x=960 y=540 w=860 h=340 r=32 fill=#0F172ADD stroke=#38BDF866:2.0
+        text title "Multi-Platform Reframe" x=960 y=540 size=64 weight=700 fill=#F8FAFC
+        audio bed synth=pad freq=220 t=0 dur=1.0 vol=-10db
+        "#,
+    )
+    .expect("base scene parses");
+
+    for (nw, nh) in [(1080, 1920), (1080, 1080), (1080, 1350)] {
+        let mut reframed = base.clone();
+        reframed.reframe(nw, nh);
+        assert_eq!(reframed.canvas.width, nw);
+        assert_eq!(reframed.canvas.height, nh);
+        let (rep, _) = evaluate_and_autofix(&reframed, false);
+        assert_eq!(
+            rep.metrics.black_frames, 0,
+            "reframe {nw}x{nh} produced black frame"
+        );
+        assert_eq!(
+            rep.metrics.text_clip_count, 0,
+            "reframe {nw}x{nh} clipped text: {:?}",
+            rep.issues
+        );
+    }
+}
+
+#[test]
+fn chaos_cli_diff_gif_and_png_sequence() {
+    let bin = env!("CARGO_BIN_EXE_kyne-lite");
+    let dir = std::env::temp_dir().join("kyne_chaos_cli_v210");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let s_a = dir.join("a.kyne");
+    let s_b = dir.join("b.kyne");
+    std::fs::write(
+        &s_a,
+        "canvas 240x136 @10 dur=0.4 bg=#0F172A\nrect r x=120 y=68 w=100 h=50 r=10 fill=#38BDF8\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &s_b,
+        "canvas 240x136 @10 dur=0.4 bg=#0F172A\nrect r x=120 y=68 w=100 h=50 r=10 fill=#F472B6\n",
+    )
+    .unwrap();
+
+    // 1. kyne diff identical -> SSIM == 1.0
+    let out_same = Command::new(bin)
+        .args(["diff", s_a.to_str().unwrap(), s_a.to_str().unwrap()])
+        .output()
+        .expect("run diff same");
+    assert!(out_same.status.success(), "diff same failed");
+    let v_same: serde_json::Value =
+        serde_json::from_slice(&out_same.stdout).expect("diff same JSON");
+    assert_eq!(v_same["ssim"].as_f64().unwrap(), 1.0);
+
+    // 2. kyne diff modified -> SSIM < 0.99 & heatmap PNG written
+    let heatmap = dir.join("heatmap.png");
+    let out_diff = Command::new(bin)
+        .args([
+            "diff",
+            s_a.to_str().unwrap(),
+            s_b.to_str().unwrap(),
+            "-o",
+            heatmap.to_str().unwrap(),
+        ])
+        .output()
+        .expect("run diff changed");
+    assert!(out_diff.status.success(), "diff changed failed");
+    let v_diff: serde_json::Value =
+        serde_json::from_slice(&out_diff.stdout).expect("diff changed JSON");
+    assert!(v_diff["ssim"].as_f64().unwrap() < 0.99);
+    assert!(heatmap.exists() && std::fs::metadata(&heatmap).unwrap().len() > 100);
+
+    // 3. Pure-Rust Animated GIF89a export
+    let out_gif = dir.join("anim.gif");
+    let st_gif = Command::new(bin)
+        .args([
+            "render",
+            s_a.to_str().unwrap(),
+            "-o",
+            out_gif.to_str().unwrap(),
+            "--gif-fps",
+            "8",
+            "--gif-w",
+            "160",
+        ])
+        .status()
+        .expect("run gif render");
+    assert!(st_gif.success(), "gif render failed");
+    let gif_bytes = std::fs::read(&out_gif).expect("read gif");
+    assert_eq!(&gif_bytes[..6], b"GIF89a");
+
+    // 4. PNG Frame Sequence export (`--aspect 1:1`)
+    let seq_pat = dir.join("seq/f_%04d.png");
+    let st_seq = Command::new(bin)
+        .args([
+            "render",
+            s_a.to_str().unwrap(),
+            "--aspect",
+            "1:1",
+            "-o",
+            seq_pat.to_str().unwrap(),
+        ])
+        .status()
+        .expect("run png sequence render");
+    assert!(st_seq.success(), "png sequence render failed");
+    assert!(dir.join("seq/f_0000.png").exists());
+    assert!(dir.join("seq/f_0003.png").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

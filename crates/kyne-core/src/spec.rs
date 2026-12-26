@@ -1,6 +1,6 @@
 /// Compact AI-Native Kyne-Pipe DSL Specification (strictly < 1,000 tokens).
 pub const KYNE_SPEC: &str = r#"# Kyne-Pipe DSL Spec (AI-Native Video & Motion Engine)
-Line-based declarative video script (or equivalent JSON Scene). `#` comments; `let k = val` defines `$k` vars.
+Line-based declarative video script (or equivalent JSON Scene). `#` comments; `let k = val` defines `$k` vars; `include "f.kyne"` composes files.
 
 ## Global
 - `canvas WxH @FPS dur=SEC [bg=FILL] [shutter=0..360] [samples=1..16]`

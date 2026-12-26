@@ -523,3 +523,17 @@
     - **Showcase 04 (`1080×1920 @ 60fps`)**: H.264 **`3.43 s (104.9 fps, 12 MB)`**, HEVC/H.265 **`3.13 s (115.1 fps, 7.7 MB — 36% smaller & faster!)`**, Pure-Rust GIF89a (`90f 360×640 @15fps`) **`2.41 s (6.1 MB)`**.
     - **Showcase 05 (`1920×1080 @ 60fps`)**: H.264 **`2.45 s (147.2 fps, 11 MB)`**, HEVC/H.265 **`3.41 s (105.7 fps, 7.4 MB — 33% smaller)`**.
 - **Next-Round Plan (`v2.10.0`)**: Power-user modular DSL & multi-platform delivery — cycle-safe `include "shared.kyne"` file composition, `--aspect 9:16|1:1|4:5|16:9` smart auto-reframe CLI flag for one-command multi-platform exports, AND an expanded adversarial + end-to-end integration chaos suite covering every `v2.3–v2.9` feature (`mesh`, `grid`, `stagger`/`karaoke`, `trim`/`poly`, `audio_viz`, HEVC/GIF/PNG-seq, `kyne diff`, and `include` cycle protection)!
+
+---
+
+## `v2.10.0` — Modular `include`, Smart Multi-Platform `--aspect` Auto-Reframe, RGB SSIM & 39-Test Chaos Suite
+- **Changes**:
+  - Added cycle-safe, depth-limited (`MAX_INCLUDE_DEPTH = 16`) **`include "shared.kyne"`** file composition (`parse_scene_from_path` in `kyne-core::dsl`) sharing `let` variables across modular brand/template files while rejecting cyclic includes gracefully.
+  - Added **Smart Multi-Platform Auto-Reframe** (`Scene::reframe` + `--aspect 16:9|9:16|1:1|4:5|4:3|21:9` on both `kyne render` and `kyne preview`): expands full-bleed backdrops (`mesh`, `grid`, `particles`, full-canvas plates) via cover scaling (zero black bars) while proportionally scaling & centering foreground compositions and remapping root animations.
+  - Upgraded `kyne diff` to **RGB 3-channel 8×8 block SSIM** so pure brand-hue regressions (equiluminant color shifts) are caught accurately alongside structural luminance changes.
+  - Expanded `crates/kyne-cli/tests/chaos_suite.rs` from 7 -> **11 end-to-end integration & chaos tests** covering `include` cycle protection + shared vars, ALL `v2.3–v2.9` features on both CPU & GPU, multi-aspect reframing (`9:16`, `1:1`, `4:5`), and live CLI `kyne diff`, GIF89a, and PNG-sequence exports.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` (**39/39 passed**), `cargo test -p kyne-cli --no-default-features` (**12/12 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.01 MiB` (`1,059,168 B`)**, **`kyne` = `2.41 MiB` (`2,528,064 B`)** (< +120 B overhead!).
+  - Visual Inspection (`read_file` on `v210_reframe_9x16.png` — Showcase 05 auto-reframed `16:9 -> 9:16` in `186.8 ms`): full-bleed 3D perspective floor grid fills the entire vertical frame seamlessly with zero black bars and zero text clipping.
+- **Next-Round Plan (`v2.11.0`)**: Re-run the full fair **same-machine 6-engine A/B benchmark suite** (`benchmarks/run_ab_suite.py`) capturing our massive `v2.1–v2.2` speedups (`kyne-lite` zero-GPU CPU jumping from `27.4 -> 44+ fps` and `kyne` GPU triple-buffered zero-alloc NV12!), benchmark all **5 commercial flagships** (H.264, HEVC, GIF89a), re-render & visually inspect `docs/assets/ab_benchmark_charts.png` and `docs/assets/ab_visual_comparison.png`, and update [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md)!

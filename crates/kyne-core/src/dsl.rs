@@ -6,6 +6,9 @@ use crate::scene::{
 };
 use std::collections::HashMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
+
+const MAX_INCLUDE_DEPTH: usize = 16;
 
 #[derive(Debug, Clone)]
 pub struct ParseError {
@@ -23,6 +26,42 @@ impl std::error::Error for ParseError {}
 
 /// Parse either a Kyne-Pipe `.kyne` script or a JSON `Scene`.
 pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
+    parse_scene_with_base(input, None)
+}
+
+/// Parse a `.kyne` or JSON scene file from disk, resolving relative `include "..."` directives
+/// safely with cycle detection and depth limits.
+pub fn parse_scene_from_path(path: &Path) -> Result<Scene, ParseError> {
+    let text = std::fs::read_to_string(path).map_err(|e| ParseError {
+        line: 1,
+        message: format!("read {}: {e}", path.display()),
+    })?;
+    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let base_dir = canon.parent().map(Path::to_path_buf);
+    let mut scene = Scene::default();
+    let mut vars: HashMap<String, String> = HashMap::new();
+    let mut visited = vec![canon];
+    let trimmed = text.trim();
+    if trimmed.starts_with('{') {
+        let mut sc = serde_json::from_str::<Scene>(trimmed).map_err(|e| ParseError {
+            line: 1,
+            message: format!("invalid JSON scene: {e}"),
+        })?;
+        sanitize_scene(&mut sc);
+        return Ok(sc);
+    }
+    parse_script_into(
+        &text,
+        base_dir.as_deref(),
+        &mut scene,
+        &mut vars,
+        &mut visited,
+    )?;
+    sanitize_scene(&mut scene);
+    Ok(scene)
+}
+
+fn parse_scene_with_base(input: &str, base_dir: Option<&Path>) -> Result<Scene, ParseError> {
     let trimmed = input.trim();
     if trimmed.starts_with('{') {
         let mut scene = serde_json::from_str::<Scene>(trimmed).map_err(|e| ParseError {
@@ -35,7 +74,19 @@ pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
 
     let mut scene = Scene::default();
     let mut vars: HashMap<String, String> = HashMap::new();
+    let mut visited = Vec::new();
+    parse_script_into(input, base_dir, &mut scene, &mut vars, &mut visited)?;
+    sanitize_scene(&mut scene);
+    Ok(scene)
+}
 
+fn parse_script_into(
+    input: &str,
+    base_dir: Option<&Path>,
+    scene: &mut Scene,
+    vars: &mut HashMap<String, String>,
+    visited: &mut Vec<PathBuf>,
+) -> Result<(), ParseError> {
     for (idx, raw_line) in input.lines().enumerate() {
         let line_no = idx + 1;
         let line = strip_comment(raw_line).trim();
@@ -54,7 +105,7 @@ pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
             });
         }
 
-        let expanded = expand_vars(line, &vars);
+        let expanded = expand_vars(line, vars);
         let tokens = tokenize(&expanded).map_err(|msg| ParseError {
             line: line_no,
             message: msg,
@@ -64,10 +115,47 @@ pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
         }
 
         match tokens[0].as_str() {
-            "canvas" => parse_canvas(&tokens[1..], &mut scene, line_no)?,
-            "preset" => apply_preset(&tokens[1..], &mut scene, line_no)?,
-            "grade" => parse_grade(&tokens[1..], &mut scene, line_no)?,
-            "cam" | "camera" => parse_camera(&tokens[1..], &mut scene, line_no)?,
+            "include" => {
+                let target = tokens.get(1).ok_or_else(|| ParseError {
+                    line: line_no,
+                    message: "include requires a file path".into(),
+                })?;
+                if visited.len() >= MAX_INCLUDE_DEPTH {
+                    return Err(ParseError {
+                        line: line_no,
+                        message: format!("include depth exceeded limit ({MAX_INCLUDE_DEPTH})"),
+                    });
+                }
+                let p = Path::new(target);
+                let resolved = if p.is_absolute() {
+                    p.to_path_buf()
+                } else if let Some(base) = base_dir {
+                    base.join(p)
+                } else {
+                    p.to_path_buf()
+                };
+                let canon = std::fs::canonicalize(&resolved).unwrap_or(resolved);
+                if visited.contains(&canon) {
+                    return Err(ParseError {
+                        line: line_no,
+                        message: format!("cyclic include detected: {}", canon.display()),
+                    });
+                }
+                let sub_text = std::fs::read_to_string(&canon).map_err(|e| ParseError {
+                    line: line_no,
+                    message: format!("include `{}` failed: {e}", canon.display()),
+                })?;
+                let sub_base = canon.parent().map(Path::to_path_buf);
+                visited.push(canon);
+                let res =
+                    parse_script_into(&sub_text, sub_base.as_deref(), scene, vars, visited);
+                visited.pop();
+                res?;
+            }
+            "canvas" => parse_canvas(&tokens[1..], scene, line_no)?,
+            "preset" => apply_preset(&tokens[1..], scene, line_no)?,
+            "grade" => parse_grade(&tokens[1..], scene, line_no)?,
+            "cam" | "camera" => parse_camera(&tokens[1..], scene, line_no)?,
             "rect" => scene.layers.push(parse_rect(&tokens[1..], line_no)?),
             "circle" => scene.layers.push(parse_circle(&tokens[1..], line_no)?),
             "line" => scene.layers.push(parse_line(&tokens[1..], line_no)?),
@@ -95,9 +183,7 @@ pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
             }
         }
     }
-
-    sanitize_scene(&mut scene);
-    Ok(scene)
+    Ok(())
 }
 
 fn sanitize_f32(v: f32, default: f32, lo: f32, hi: f32) -> f32 {

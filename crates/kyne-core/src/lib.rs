@@ -8,7 +8,7 @@ pub use color::{
     BlendMode, Fill, GradientStop, LinearRgba, Rgba8, linear_to_srgb, linear_to_srgb_u8,
     srgb_to_linear, srgb_u8_to_linear,
 };
-pub use dsl::{ParseError, parse_scene, serialize_scene};
+pub use dsl::{ParseError, parse_scene, parse_scene_from_path, serialize_scene};
 pub use motion::{
     Affine2D, EvaluatedFrame, EvaluatedLayer, eval_cubic_bezier, eval_easing,
     eval_spring_analytical, evaluate_scene,

@@ -1,7 +1,7 @@
 pub mod mcp;
 
 use kyne_audio::mix_scene_audio;
-use kyne_core::{KYNE_SPEC, Rgba8, Scene, parse_scene, serialize_scene};
+use kyne_core::{KYNE_SPEC, Rgba8, Scene, parse_scene, parse_scene_from_path, serialize_scene};
 use kyne_cpu::{
     FrameBuffer, evaluate_and_autofix, list_sequence_frames, render_frame, render_frames_parallel,
     render_frames_rgba8_parallel,
@@ -43,8 +43,8 @@ fn print_help(bin_name: &str) {
         "{bin_name} {} — AI-Native Headless GPU Programmatic Video & Motion Graphics Engine
 
 USAGE:
-  {bin_name} render <script.kyne> -o <out.mp4|out.gif|out.png|out.wav|dir/f_%04d.png> [--frame N] [--w W --h H] [--fps F] [--codec h264|hevc] [--gif-fps 20] [--gif-w 640] [--cpu] [--encoder auto|native|ffmpeg]
-  {bin_name} preview <script.kyne> -o <sheet.png> [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
+  {bin_name} render <script.kyne> -o <out.mp4|out.gif|out.png|out.wav|dir/f_%04d.png> [--frame N] [--aspect 9:16|1:1|4:5|16:9] [--w W --h H] [--fps F] [--codec h264|hevc] [--gif-fps 20] [--gif-w 640] [--cpu] [--encoder auto|native|ffmpeg]
+  {bin_name} preview <script.kyne> -o <sheet.png> [--aspect 9:16|1:1|4:5|16:9] [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
   {bin_name} eval <script.kyne> [--autofix] [--write <fixed.json>]
   {bin_name} diff <a.png|a.kyne> <b.png|b.kyne> [--frame N] [-o diff.png]
   {bin_name} bench <script.kyne> [--frames N] [--cpu] [--json]
@@ -57,12 +57,25 @@ USAGE:
 }
 
 fn load_scene_arg(path: &str) -> Result<Scene, String> {
-    let text = if !path.contains('\n') && Path::new(path).exists() {
-        std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?
+    if !path.contains('\n') && Path::new(path).exists() {
+        parse_scene_from_path(Path::new(path)).map_err(|e| format!("parse error: {e}"))
     } else {
-        path.to_string()
-    };
-    parse_scene(&text).map_err(|e| format!("parse error: {e}"))
+        parse_scene(path).map_err(|e| format!("parse error: {e}"))
+    }
+}
+
+fn parse_aspect_dims(spec: &str) -> Result<(u32, u32), String> {
+    match spec.trim().to_ascii_lowercase().as_str() {
+        "16:9" | "landscape" | "youtube" => Ok((1920, 1080)),
+        "9:16" | "vertical" | "shorts" | "reels" | "tiktok" => Ok((1080, 1920)),
+        "1:1" | "square" => Ok((1080, 1080)),
+        "4:5" | "portrait" | "instagram" => Ok((1080, 1350)),
+        "4:3" => Ok((1440, 1080)),
+        "21:9" | "cinema" | "ultrawide" => Ok((2560, 1080)),
+        other => Err(format!(
+            "unsupported --aspect `{other}` (use 16:9, 9:16, 1:1, 4:5, 4:3, or 21:9)"
+        )),
+    }
 }
 
 fn cmd_eval(args: &[String]) -> Result<(), String> {
@@ -478,6 +491,13 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
                     frame_idx = v.parse().unwrap_or(0);
                 }
             }
+            "--aspect" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    let (aw, ah) = parse_aspect_dims(v)?;
+                    scene.reframe(aw, ah);
+                }
+            }
             "--w" => {
                 i += 1;
                 if let Some(v) = args.get(i) {
@@ -549,7 +569,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
 
 fn cmd_preview(args: &[String]) -> Result<(), String> {
     let input = args.first().ok_or("preview requires <script.kyne>")?;
-    let scene = load_scene_arg(input)?;
+    let mut scene = load_scene_arg(input)?;
     let mut out = PathBuf::from("contact_sheet.png");
     let mut cols = 4u32;
     let mut rows = 2u32;
@@ -563,6 +583,13 @@ fn cmd_preview(args: &[String]) -> Result<(), String> {
                 i += 1;
                 if let Some(p) = args.get(i) {
                     out = PathBuf::from(p);
+                }
+            }
+            "--aspect" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    let (aw, ah) = parse_aspect_dims(v)?;
+                    scene.reframe(aw, ah);
                 }
             }
             "--cols" => {
@@ -925,44 +952,46 @@ fn cmd_diff(args: &[String]) -> Result<(), String> {
         10.0 * (255.0 * 255.0 / mse).log10()
     };
 
-    // Fast 8x8 block luma SSIM
+    // Fast 8x8 block RGB-averaged SSIM (catches both luminance & brand-hue regressions)
     let mut ssim_sum = 0.0f64;
     let mut ssim_cnt = 0usize;
     let c1 = (0.01 * 255.0_f64).powi(2);
     let c2 = (0.03 * 255.0_f64).powi(2);
     for by in (0..h.saturating_sub(7)).step_by(8) {
         for bx in (0..w.saturating_sub(7)).step_by(8) {
-            let (mut ma, mut mb) = (0.0f64, 0.0f64);
-            let mut la = [0.0f64; 64];
-            let mut lb = [0.0f64; 64];
-            for dy in 0..8 {
-                for dx in 0..8 {
-                    let o = ((by + dy) * w + (bx + dx)) * 4;
-                    let va = 0.2126 * ra[o] as f64 + 0.7152 * ra[o + 1] as f64 + 0.0722 * ra[o + 2] as f64;
-                    let vb = 0.2126 * rb[o] as f64 + 0.7152 * rb[o + 1] as f64 + 0.0722 * rb[o + 2] as f64;
-                    la[dy * 8 + dx] = va;
-                    lb[dy * 8 + dx] = vb;
-                    ma += va;
-                    mb += vb;
+            for ch in 0..3 {
+                let (mut ma, mut mb) = (0.0f64, 0.0f64);
+                let mut la = [0.0f64; 64];
+                let mut lb = [0.0f64; 64];
+                for dy in 0..8 {
+                    for dx in 0..8 {
+                        let o = ((by + dy) * w + (bx + dx)) * 4 + ch;
+                        let va = ra[o] as f64;
+                        let vb = rb[o] as f64;
+                        la[dy * 8 + dx] = va;
+                        lb[dy * 8 + dx] = vb;
+                        ma += va;
+                        mb += vb;
+                    }
                 }
+                ma /= 64.0;
+                mb /= 64.0;
+                let (mut va, mut vb, mut cov) = (0.0f64, 0.0f64, 0.0f64);
+                for k in 0..64 {
+                    let da = la[k] - ma;
+                    let db = lb[k] - mb;
+                    va += da * da;
+                    vb += db * db;
+                    cov += da * db;
+                }
+                va /= 63.0;
+                vb /= 63.0;
+                cov /= 63.0;
+                let ssim_b = ((2.0 * ma * mb + c1) * (2.0 * cov + c2))
+                    / ((ma * ma + mb * mb + c1) * (va + vb + c2));
+                ssim_sum += ssim_b;
+                ssim_cnt += 1;
             }
-            ma /= 64.0;
-            mb /= 64.0;
-            let (mut va, mut vb, mut cov) = (0.0f64, 0.0f64, 0.0f64);
-            for k in 0..64 {
-                let da = la[k] - ma;
-                let db = lb[k] - mb;
-                va += da * da;
-                vb += db * db;
-                cov += da * db;
-            }
-            va /= 63.0;
-            vb /= 63.0;
-            cov /= 63.0;
-            let ssim_b = ((2.0 * ma * mb + c1) * (2.0 * cov + c2))
-                / ((ma * ma + mb * mb + c1) * (va + vb + c2));
-            ssim_sum += ssim_b;
-            ssim_cnt += 1;
         }
     }
     let ssim = if ssim_cnt > 0 {

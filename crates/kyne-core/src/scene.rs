@@ -30,6 +30,90 @@ impl Scene {
     pub fn layer_mut(&mut self, id: &str) -> Option<&mut Layer> {
         self.layers.iter_mut().find(|l| l.id == id)
     }
+
+    /// Smart multi-platform auto-reframe (e.g. 16:9 -> 9:16, 1:1, 4:5).
+    /// Full-bleed backdrops (`MeshGradient`, `Grid`, `Particles`, full-canvas plates) expand
+    /// to cover the target canvas with zero black bars; root foreground compositions scale
+    /// proportionally and stay centered inside the new frame.
+    pub fn reframe(&mut self, new_w: u32, new_h: u32) {
+        let nw = new_w.clamp(16, 7680);
+        let nh = new_h.clamp(16, 4320);
+        let ow = self.canvas.width.max(1) as f32;
+        let oh = self.canvas.height.max(1) as f32;
+        if nw == self.canvas.width && nh == self.canvas.height {
+            return;
+        }
+        let nwf = nw as f32;
+        let nhf = nh as f32;
+        let fit_s = (nwf / ow).min(nhf / oh);
+        let cover_s = (nwf / ow).max(nhf / oh);
+
+        let mut root_ids = Vec::new();
+        for l in &mut self.layers {
+            if l.parent.is_some() {
+                continue;
+            }
+            let is_backdrop = match &mut l.kind {
+                LayerKind::MeshGradient { w, h, .. }
+                | LayerKind::Grid { w, h, .. }
+                | LayerKind::Particles { w, h, .. }
+                    if *w >= ow * 0.75 && *h >= oh * 0.75 =>
+                {
+                    *w = nwf;
+                    *h = nhf;
+                    l.transform.x = nwf * 0.5;
+                    l.transform.y = nhf * 0.5;
+                    true
+                }
+                LayerKind::Rect { w, h, .. }
+                | LayerKind::Image { w, h, .. }
+                | LayerKind::Sequence { w, h, .. }
+                    if *w >= ow * 0.88 && *h >= oh * 0.88 =>
+                {
+                    *w *= cover_s;
+                    *h *= cover_s;
+                    l.transform.x = nwf * 0.5 + (l.transform.x - ow * 0.5) * cover_s;
+                    l.transform.y = nhf * 0.5 + (l.transform.y - oh * 0.5) * cover_s;
+                    true
+                }
+                _ => false,
+            };
+            if !is_backdrop {
+                root_ids.push(l.id.clone());
+                l.transform.x = nwf * 0.5 + (l.transform.x - ow * 0.5) * fit_s;
+                l.transform.y = nhf * 0.5 + (l.transform.y - oh * 0.5) * fit_s;
+                l.transform.scale_x *= fit_s;
+                l.transform.scale_y *= fit_s;
+                if let LayerKind::Line { x2, y2, .. } = &mut l.kind {
+                    *x2 *= fit_s;
+                    *y2 *= fit_s;
+                }
+            }
+        }
+        for anim in &mut self.animations {
+            if root_ids.iter().any(|id| id == &anim.target) {
+                match anim.property.as_str() {
+                    "x" => {
+                        anim.from = nwf * 0.5 + (anim.from - ow * 0.5) * fit_s;
+                        anim.to = nwf * 0.5 + (anim.to - ow * 0.5) * fit_s;
+                    }
+                    "y" => {
+                        anim.from = nhf * 0.5 + (anim.from - oh * 0.5) * fit_s;
+                        anim.to = nhf * 0.5 + (anim.to - oh * 0.5) * fit_s;
+                    }
+                    "scale" | "sx" | "sy" => {
+                        anim.from *= fit_s;
+                        anim.to *= fit_s;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.camera.x *= fit_s;
+        self.camera.y *= fit_s;
+        self.canvas.width = nw;
+        self.canvas.height = nh;
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
