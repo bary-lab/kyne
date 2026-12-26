@@ -84,13 +84,15 @@ fn sample_series(values: &[f32], progress: f32) -> f32 {
 }
 
 fn format_number(val: f32, unit: &str) -> String {
-    let abs = val.abs();
-    let num_str = if abs >= 1000.0 {
-        let n = val.round() as i64;
-        format_with_commas(n)
-    } else if abs >= 100.0 {
-        format!("{val:.0}")
-    } else if abs >= 10.0 {
+    format_number_scaled(val, unit, val.abs())
+}
+
+fn format_number_scaled(val: f32, unit: &str, axis_scale: f32) -> String {
+    let num_str = if val.abs() < 1e-3 {
+        "0".to_string()
+    } else if axis_scale >= 20.0 {
+        format_with_commas(val.round() as i64)
+    } else if axis_scale >= 3.0 {
         format!("{val:.1}")
     } else {
         format!("{val:.2}")
@@ -188,9 +190,9 @@ fn draw_bar_race(
     blend: BlendMode,
 ) {
     let n = series.len();
-    let top_pad = if title.is_empty() { 42.0 } else { 88.0 };
-    let bot_pad = 64.0;
-    let label_col_w = (w * 0.22).clamp(180.0, 320.0);
+    let top_pad = if title.is_empty() { 48.0 } else { 96.0 };
+    let bot_pad = 82.0;
+    let label_col_w = (w * 0.27).clamp(245.0, 380.0);
     let val_col_w = (w * 0.14).clamp(130.0, 210.0);
     let plot_x = ox + label_col_w;
     let plot_y = oy + top_pad;
@@ -237,15 +239,15 @@ fn draw_bar_race(
         let gx = plot_x + frac * plot_w;
         draw_line_direct(fb, gx, plot_y - 8.0, gx, plot_y + plot_h, grid_stroke, opacity, blend);
         let tick_val = axis_max * frac;
-        let tick_str = format_number(tick_val, "");
+        let tick_str = format_number_scaled(tick_val, "", axis_max);
         draw_chart_text(
             fb,
             &tick_str,
             gx,
-            plot_y - 24.0,
-            16.0,
+            plot_y - 26.0,
+            18.0,
             500,
-            Rgba8::new(148, 163, 184, 210),
+            Rgba8::new(148, 163, 184, 215),
             TextAlign::Center,
             true,
             true,
@@ -331,7 +333,27 @@ fn draw_bar_race(
             );
         }
 
-        // Left category label (right-aligned flush to bar axis)
+        // Subtle rank numeral on far left + category label right-aligned flush to bar axis
+        let disp_rank = (rank.round() as usize + 1).min(n);
+        draw_chart_text(
+            fb,
+            &format!("{disp_rank:02}"),
+            ox + 12.0,
+            cy,
+            16.0,
+            600,
+            if disp_rank == 1 {
+                Rgba8::new(165, 180, 252, 230)
+            } else {
+                Rgba8::new(100, 116, 139, 180)
+            },
+            TextAlign::Left,
+            true,
+            true,
+            opacity,
+            blend,
+        );
+
         draw_chart_text(
             fb,
             &s.label,
@@ -347,14 +369,14 @@ fn draw_bar_race(
             blend,
         );
 
-        // Right live tabular value counter
-        let val_str = format_number(vi, unit);
+        // Right live tabular value counter (consistent integer/decimal formatting across all bars!)
+        let val_str = format_number_scaled(vi, unit, axis_max);
         draw_chart_text(
             fb,
             &val_str,
             plot_x + bw + 16.0,
             cy,
-            (bar_h * 0.48).clamp(17.0, 24.0),
+            (bar_h * 0.48).clamp(18.0, 24.0),
             600,
             Rgba8::new(226, 232, 240, 245),
             TextAlign::Left,
@@ -366,7 +388,7 @@ fn draw_bar_race(
     }
 
     // Bottom timeline scrubber + dynamic era/year watermark
-    let track_y = oy + h - 22.0;
+    let track_y = oy + h - 34.0;
     let track_bg = Fill::solid(Rgba8::new(255, 255, 255, 26));
     draw_rounded_rect_direct(
         fb,
@@ -486,9 +508,9 @@ fn draw_line_area(
     opacity: f32,
     blend: BlendMode,
 ) {
-    let top_pad = if title.is_empty() { 48.0 } else { 88.0 };
-    let left_pad = 92.0;
-    let right_pad = 120.0;
+    let top_pad = if title.is_empty() { 54.0 } else { 104.0 };
+    let left_pad = 78.0;
+    let right_pad = 36.0;
     let bot_pad = 54.0;
     let plot_x = ox + left_pad;
     let plot_y = oy + top_pad;
@@ -500,8 +522,8 @@ fn draw_line_area(
             fb,
             title,
             ox + 12.0,
-            oy + 24.0,
-            28.0,
+            oy + 22.0,
+            26.0,
             700,
             Rgba8::new(248, 250, 252, 255),
             TextAlign::Left,
@@ -517,6 +539,32 @@ fn draw_line_area(
         .flat_map(|s| s.values.iter().copied())
         .fold(1.0f32, f32::max);
     let axis_max = nice_ceil(max_val * 1.1);
+    let reveal = progress.clamp(0.02, 1.0);
+
+    // Clean top live legend strip (never clips off the right plot edge!)
+    let mut leg_x = ox + 14.0;
+    let leg_y = oy + 62.0;
+    for s in series {
+        let cur_v = sample_series(&s.values, reveal);
+        let sw_fill = Fill::solid(s.color);
+        draw_rounded_rect_direct(fb, leg_x + 6.0, leg_y, 12.0, 12.0, 6.0, &sw_fill, None, opacity, blend);
+        let txt = format!("{} {}", s.label, format_number_scaled(cur_v, unit, axis_max));
+        draw_chart_text(
+            fb,
+            &txt,
+            leg_x + 20.0,
+            leg_y,
+            17.0,
+            600,
+            Rgba8::new(226, 232, 240, 240),
+            TextAlign::Left,
+            true,
+            true,
+            opacity,
+            blend,
+        );
+        leg_x += (txt.chars().count() as f32 * 11.5 + 48.0).min(w * 0.48);
+    }
 
     // Horizontal gridlines
     let grid = Stroke {
@@ -529,10 +577,10 @@ fn draw_line_area(
         draw_line_direct(fb, plot_x, gy, plot_x + plot_w, gy, grid, opacity, blend);
         draw_chart_text(
             fb,
-            &format_number(axis_max * frac, ""),
+            &format_number_scaled(axis_max * frac, "", axis_max),
             plot_x - 14.0,
             gy,
-            15.0,
+            16.0,
             500,
             Rgba8::new(148, 163, 184, 210),
             TextAlign::Right,
@@ -543,10 +591,9 @@ fn draw_line_area(
         );
     }
 
-    let reveal = progress.clamp(0.02, 1.0);
     let samples = 48usize;
 
-    for (si, s) in series.iter().enumerate() {
+    for s in series {
         if s.values.len() < 2 {
             continue;
         }
@@ -605,27 +652,12 @@ fn draw_line_area(
             );
         }
 
-        // Glowing cursor dot + live callout at tip
+        // Glowing cursor dot at live reveal tip
         if let Some(&(tx, ty)) = pts.last() {
-            let halo = Fill::solid(Rgba8::new(s.color.r, s.color.g, s.color.b, 90));
-            draw_rounded_rect_direct(fb, tx, ty, 20.0, 20.0, 10.0, &halo, None, opacity, BlendMode::Add);
+            let halo = Fill::solid(Rgba8::new(s.color.r, s.color.g, s.color.b, 110));
+            draw_rounded_rect_direct(fb, tx, ty, 22.0, 22.0, 11.0, &halo, None, opacity, BlendMode::Add);
             let dot = Fill::solid(Rgba8::WHITE);
             draw_rounded_rect_direct(fb, tx, ty, 9.0, 9.0, 4.5, &dot, None, opacity, blend);
-            let cur_v = sample_series(&s.values, reveal);
-            draw_chart_text(
-                fb,
-                &format!("{} {}", s.label, format_number(cur_v, unit)),
-                tx + 14.0,
-                ty + (si as f32 - 0.5) * 2.0,
-                16.0,
-                600,
-                s.color,
-                TextAlign::Left,
-                true,
-                false,
-                opacity,
-                blend,
-            );
         }
     }
 
@@ -764,6 +796,7 @@ fn draw_kpi(
 ) {
     let s = &series[0];
     let cur = sample_series(&s.values, progress);
+    let max_v = s.values.iter().copied().fold(1.0f32, f32::max);
     let cx = ox + w * 0.5;
     if !title.is_empty() {
         draw_chart_text(
@@ -771,7 +804,7 @@ fn draw_kpi(
             title,
             cx,
             oy + h * 0.22,
-            22.0,
+            20.0,
             600,
             Rgba8::new(148, 163, 184, 230),
             TextAlign::Center,
@@ -783,7 +816,7 @@ fn draw_kpi(
     }
     draw_chart_text(
         fb,
-        &format_number(cur, unit),
+        &format_number_scaled(cur, unit, max_v),
         cx,
         oy + h * 0.54,
         (h * 0.34).clamp(36.0, 96.0),

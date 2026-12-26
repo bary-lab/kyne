@@ -217,3 +217,15 @@
   - `kyne eval examples/showcase_01_product_launch.kyne`: **PASSED (0 issues, 0 pill overflows, 0.0 ms A/V drift)**.
   - Visual Inspection (`docs/assets/v12_showcase_01_sheet.png`): every pill has generous breathing room, VisionOS top-edge specular rim highlights glow cleanly across all 3 bento cards, CJK+Latin typography is razor-sharp.
 - **Next-Round Plan (`v1.3.0`)**: Upgrade `kyne-cpu::charts` decimal formatting, add rank badges & clean top-right Area/Line legends, polish Showcase 02 telemetry header pill, and visually verify `v13_showcase_02_sheet.png`.
+
+---
+
+## `v1.3.0` — Visual Polish Pass #3: Editorial Chart Number Formatting, Rank Badges & Showcase 02
+- **Changes**:
+  - Upgraded `kyne-cpu::charts` with consistent axis-scaled number formatting (`0`, `75`, `150`, `225`, `300`, uniform bar value precision), far-left rank badges (`01`..`05`) with generous label gutter (`27%`), larger `18px` tick numerals, and a live top-legend bar on `Line`/`Area` charts eliminating right-edge crowding.
+  - Polished `examples/showcase_02_data_race.kyne` with a generously padded live-telemetry pill + emerald status dot and refined wide studio washes.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy`: **23/23 passed, 0 warnings**.
+  - `kyne eval examples/showcase_02_data_race.kyne`: **PASSED (0 issues)**.
+  - Visual Inspection (`docs/assets/v13_showcase_02_sheet.png`, 6-frame 1080p sheet in `355 ms`): spotless tabular alignment, clean top live legend on area curve, butter-smooth rank overtaking from #2 to #1, zero text/pill overlap.
+- **Next-Round Plan (`v1.4.0`)**: Elevate Showcase 03 (`bary` 3D Cinema) with frosted obsidian opening-title slate over travertine wall, deeper cinema subtitle scrim, and frosted-glass luxury closing lockup.
