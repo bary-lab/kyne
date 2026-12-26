@@ -24,6 +24,8 @@ STROKE: `#HEX:WIDTH`.
 - `seq ID dir="bary_frames" [fps=30] [loop=true] [speed=1] w=PX h=PX [r=0] [fit=cover|contain]`
 - `chart ID type=bar_race|line|area|donut|kpi w=PX h=PX [title=".."] [unit=".."] data="Label:v0>v1>v2:#HEX;..." [labels="2022,2023,2024"]`
 - `particles ID w=PX h=PX [count=48] [color=#HEX] [min_r=2] [max_r=10] [speed=28] [seed=42]`
+- `grid ID style=dots|lines|perspective w=PX h=PX [spacing=48] [thickness=1.5] [color=#HEX] [fade=0.8] [scroll_x=0] [scroll_y=0]`
+- `mesh ID w=PX h=PX colors=#C1,#C2,#C3,#C4 [speed=0.6] [scale=1.0] [seed=1]`
 - `group ID` (children set `parent=ID`)
 
 ## Animation, Transitions & Audio

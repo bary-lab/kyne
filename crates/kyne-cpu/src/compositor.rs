@@ -3,8 +3,8 @@ use crate::charts::draw_chart_layer;
 use crate::framebuffer::{FrameBuffer, blur_framebuffer};
 use crate::post::{apply_cpu_post_grade, apply_cpu_transitions};
 use kyne_core::{
-    Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, LayerKind, Scene, Shadow, Stroke,
-    evaluate_scene,
+    Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, GridStyle, LayerKind, LinearRgba, Rgba8,
+    Scene, Shadow, Stroke, evaluate_scene,
 };
 use kyne_vector::{
     CoverageMask, FillRule, TextStyle, layout_text, parse_svg_source, rasterize_path,
@@ -469,6 +469,217 @@ fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
                 opacity,
                 layer.blend,
             );
+        }
+        LayerKind::Grid {
+            style,
+            w,
+            h,
+            spacing,
+            thickness,
+            color,
+            fade,
+            scroll_x,
+            scroll_y,
+        } => {
+            draw_grid_layer(
+                fb,
+                xform,
+                *style,
+                *w,
+                *h,
+                *spacing,
+                *thickness,
+                *color,
+                *fade,
+                *scroll_x,
+                *scroll_y,
+                t,
+                opacity,
+                layer.blend,
+            );
+        }
+        LayerKind::MeshGradient {
+            w,
+            h,
+            colors,
+            speed,
+            scale,
+            seed,
+        } => {
+            draw_mesh_gradient_layer(
+                fb,
+                xform,
+                *w,
+                *h,
+                *colors,
+                *speed,
+                *scale,
+                *seed,
+                t,
+                opacity,
+                layer.blend,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_grid_layer(
+    fb: &mut FrameBuffer,
+    xform: Affine2D,
+    style: GridStyle,
+    w: f32,
+    h: f32,
+    spacing: f32,
+    thickness: f32,
+    color: Rgba8,
+    fade: f32,
+    scroll_x: f32,
+    scroll_y: f32,
+    t: f32,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    let Some(inv) = xform.inverse() else { return };
+    let hw = (w * 0.5).max(1.0);
+    let hh = (h * 0.5).max(1.0);
+    let (bx0, by0, bx1, by1) = xform.transform_aabb(-hw, -hh, hw, hh);
+    let x0 = (bx0.floor() as i32).max(0);
+    let y0 = (by0.floor() as i32).max(0);
+    let x1 = (bx1.ceil() as i32).min(fb.width as i32 - 1);
+    let y1 = (by1.ceil() as i32).min(fb.height as i32 - 1);
+    let sp = spacing.max(4.0);
+    let thick = thickness.max(0.4);
+    let base_col = color.to_linear();
+    let smoothstep = |e0: f32, e1: f32, x: f32| -> f32 {
+        let u = ((x - e0) / (e1 - e0).max(1e-5)).clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
+    };
+
+    for py in y0..=y1 {
+        let fpy = py as f32 + 0.5;
+        for px in x0..=x1 {
+            let (lx, ly) = inv.transform_point(px as f32 + 0.5, fpy);
+            if lx.abs() > hw || ly.abs() > hh {
+                continue;
+            }
+            let nu = lx / hw;
+            let nv = ly / hh;
+            let mut accent = 1.0f32;
+            let cov = match style {
+                GridStyle::Dots => {
+                    let gx = lx + scroll_x * t;
+                    let gy = ly + scroll_y * t;
+                    let fx = gx - (gx / sp).round() * sp;
+                    let fy = gy - (gy / sp).round() * sp;
+                    let dist = (fx * fx + fy * fy).sqrt();
+                    (0.5 - (dist - thick)).clamp(0.0, 1.0)
+                }
+                GridStyle::Lines => {
+                    let gx = lx + scroll_x * t;
+                    let gy = ly + scroll_y * t;
+                    let ix = (gx / sp).round() as i32;
+                    let iy = (gy / sp).round() as i32;
+                    let dx = (gx - ix as f32 * sp).abs();
+                    let dy = (gy - iy as f32 * sp).abs();
+                    let cx = (0.5 - (dx - thick * 0.5)).clamp(0.0, 1.0);
+                    let cy = (0.5 - (dy - thick * 0.5)).clamp(0.0, 1.0);
+                    if (cx >= cy && ix % 4 == 0) || (cy > cx && iy % 4 == 0) {
+                        accent = 1.85;
+                    }
+                    cx.max(cy)
+                }
+                GridStyle::Perspective => {
+                    let depth_y = (nv + 0.25) / 1.25;
+                    if depth_y <= 0.015 {
+                        continue;
+                    }
+                    let z = 1.0 / depth_y;
+                    let wx = nu * z * 4.5 + scroll_x * t * 0.02;
+                    let wz = z * 2.2 + scroll_y * t * 0.05;
+                    let fx = (wx - wx.round()).abs();
+                    let fz = (wz - wz.round()).abs();
+                    let lw_x = (thick * 0.008 * z).clamp(0.006, 0.14);
+                    let lw_z = (thick * 0.010 * z).clamp(0.008, 0.16);
+                    let cx = (1.0 - fx / lw_x).clamp(0.0, 1.0);
+                    let cz = (1.0 - fz / lw_z).clamp(0.0, 1.0);
+                    cx.max(cz) * smoothstep(0.015, 0.28, depth_y)
+                }
+            };
+            let rad_d = (nu * nu + nv * nv).sqrt();
+            let mask = 1.0 + ((1.0 - smoothstep(0.35, 1.05, rad_d)) - 1.0) * fade;
+            let a = (cov * mask * opacity * accent).clamp(0.0, 1.0);
+            if a > 1e-4 {
+                fb.blend_pixel(px, py, base_col.scale_alpha(a), blend);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_mesh_gradient_layer(
+    fb: &mut FrameBuffer,
+    xform: Affine2D,
+    w: f32,
+    h: f32,
+    colors: [Rgba8; 4],
+    speed: f32,
+    scale: f32,
+    seed: f32,
+    t: f32,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    let Some(inv) = xform.inverse() else { return };
+    let hw = (w * 0.5).max(1.0);
+    let hh = (h * 0.5).max(1.0);
+    let (bx0, by0, bx1, by1) = xform.transform_aabb(-hw, -hh, hw, hh);
+    let x0 = (bx0.floor() as i32).max(0);
+    let y0 = (by0.floor() as i32).max(0);
+    let x1 = (bx1.ceil() as i32).min(fb.width as i32 - 1);
+    let y1 = (by1.ceil() as i32).min(fb.height as i32 - 1);
+    let c0 = colors[0].to_linear_straight();
+    let c1 = colors[1].to_linear_straight();
+    let c2 = colors[2].to_linear_straight();
+    let c3 = colors[3].to_linear_straight();
+    let time = t * speed;
+    let sc = scale.max(0.2);
+
+    let a0 = (-0.55 + 0.28 * (time * 0.7 + seed).sin(), -0.45 + 0.24 * (time * 0.6).cos());
+    let a1 = (0.55 + 0.26 * (time * 0.65 + seed * 2.0).cos(), -0.40 + 0.28 * (time * 0.55).sin());
+    let a2 = (-0.45 + 0.30 * (time * 0.55 + seed * 3.0).cos(), 0.50 + 0.22 * (time * 0.75).sin());
+    let a3 = (0.50 + 0.25 * (time * 0.6 + seed * 4.0).sin(), 0.45 + 0.25 * (time * 0.5).cos());
+
+    for py in y0..=y1 {
+        let fpy = py as f32 + 0.5;
+        for px in x0..=x1 {
+            let (lx, ly) = inv.transform_point(px as f32 + 0.5, fpy);
+            if lx.abs() > hw || ly.abs() > hh {
+                continue;
+            }
+            let ux = (lx / hw) * sc;
+            let uy = (ly / hh) * sc;
+            let wx = 0.22 * (uy * 2.1 + time * 0.9 + seed).sin() + 0.12 * (ux * 1.7 - time * 0.7).cos();
+            let wy = 0.22 * (ux * 1.9 - time * 0.8 + seed * 1.7).cos() + 0.12 * (uy * 2.3 + time * 0.6).sin();
+            let gx = ux + wx;
+            let gy = uy + wy;
+
+            let d0 = (gx - a0.0) * (gx - a0.0) + (gy - a0.1) * (gy - a0.1);
+            let d1 = (gx - a1.0) * (gx - a1.0) + (gy - a1.1) * (gy - a1.1);
+            let d2 = (gx - a2.0) * (gx - a2.0) + (gy - a2.1) * (gy - a2.1);
+            let d3 = (gx - a3.0) * (gx - a3.0) + (gy - a3.1) * (gy - a3.1);
+            let w0 = (-1.55 * d0).exp();
+            let w1 = (-1.55 * d1).exp();
+            let w2 = (-1.55 * d2).exp();
+            let w3 = (-1.55 * d3).exp();
+            let inv_sum = 1.0 / (w0 + w1 + w2 + w3).max(1e-5);
+            let sr = (c0[0] * w0 + c1[0] * w1 + c2[0] * w2 + c3[0] * w3) * inv_sum;
+            let sg = (c0[1] * w0 + c1[1] * w1 + c2[1] * w2 + c3[1] * w3) * inv_sum;
+            let sb = (c0[2] * w0 + c1[2] * w1 + c2[2] * w2 + c3[2] * w3) * inv_sum;
+            let sa = (c0[3] * w0 + c1[3] * w1 + c2[3] * w2 + c3[3] * w3) * inv_sum * opacity;
+            if sa > 1e-4 {
+                fb.blend_pixel(px, py, LinearRgba::new(sr * sa, sg * sa, sb * sa, sa), blend);
+            }
         }
     }
 }

@@ -935,4 +935,118 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         return;
     }
+
+    if (u.mode == 28u) {
+        // GPU-Native Procedural Tech Grid (Dots / Architectural Blueprint Lines / 3D Perspective Floor)
+        // geom0 = (hw, hh, spacing, thickness), geom1 = (style_id, fade, scroll_x, scroll_y)
+        // extra = (time, 0, 0, 0), stroke_col = premul linear color
+        let hw = max(u.geom0.x, 1.0);
+        let hh = max(u.geom0.y, 1.0);
+        let spacing = max(u.geom0.z, 4.0);
+        let thick = max(u.geom0.w, 0.4);
+        let style_id = u32(u.geom1.x);
+        let fade = u.geom1.y;
+        let scroll_x = u.geom1.z;
+        let scroll_y = u.geom1.w;
+        let time = u.extra.x;
+        let opacity = u.inv1.w;
+        let lp = inv_xform(px);
+        if (abs(lp.x) > hw || abs(lp.y) > hh) {
+            return;
+        }
+        let nu = lp.x / hw; // -1..1
+        let nv = lp.y / hh; // -1..1
+        var cov = 0.0;
+        var accent = 1.0;
+        if (style_id == 0u) {
+            // Precision Dot-Matrix
+            let gx = lp.x + scroll_x * time;
+            let gy = lp.y + scroll_y * time;
+            let fx = gx - round(gx / spacing) * spacing;
+            let fy = gy - round(gy / spacing) * spacing;
+            let dist = length(vec2<f32>(fx, fy));
+            cov = clamp(0.5 - (dist - thick), 0.0, 1.0);
+        } else if (style_id == 1u) {
+            // Architectural Blueprint Lines with major 4x accent lines
+            let gx = lp.x + scroll_x * time;
+            let gy = lp.y + scroll_y * time;
+            let ix = i32(round(gx / spacing));
+            let iy = i32(round(gy / spacing));
+            let dx = abs(gx - f32(ix) * spacing);
+            let dy = abs(gy - f32(iy) * spacing);
+            let cx = clamp(0.5 - (dx - thick * 0.5), 0.0, 1.0);
+            let cy = clamp(0.5 - (dy - thick * 0.5), 0.0, 1.0);
+            cov = max(cx, cy);
+            let major_x = (ix - (ix / 4) * 4) == 0;
+            let major_y = (iy - (iy / 4) * 4) == 0;
+            if ((cx >= cy && major_x) || (cy > cx && major_y)) {
+                accent = 1.85;
+            }
+        } else {
+            // 3D Vanishing-Horizon Perspective Floor Grid (lower 65% of box)
+            let depth_y = (nv + 0.25) / 1.25;
+            if (depth_y <= 0.015) {
+                return;
+            }
+            let z = 1.0 / depth_y;
+            let wx = nu * z * 4.5 + scroll_x * time * 0.02;
+            let wz = z * 2.2 + scroll_y * time * 0.05;
+            let fx = abs(wx - round(wx));
+            let fz = abs(wz - round(wz));
+            let lw_x = clamp(thick * 0.008 * z, 0.006, 0.14);
+            let lw_z = clamp(thick * 0.010 * z, 0.008, 0.16);
+            let cx = clamp(1.0 - fx / lw_x, 0.0, 1.0);
+            let cz = clamp(1.0 - fz / lw_z, 0.0, 1.0);
+            let horizon_fade = smoothstep(0.015, 0.28, depth_y);
+            cov = max(cx, cz) * horizon_fade;
+        }
+        let rad_d = length(vec2<f32>(nu, nv));
+        let mask = mix(1.0, clamp(1.0 - smoothstep(0.35, 1.05, rad_d), 0.0, 1.0), fade);
+        let final_a = cov * mask * opacity * accent;
+        if (final_a > 1e-4) {
+            fb_a[idx] = blend_over(u.stroke_col * final_a, fb_a[idx], u.blend);
+        }
+        return;
+    }
+
+    if (u.mode == 29u) {
+        // GPU-Native Organic 4-Point Domain-Warped Aurora Mesh Gradient
+        // geom0 = (hw, hh, speed, scale), geom1 = (seed, time, 0, 0)
+        // stop0..stop3 = 4 straight linear RGBA colors
+        let hw = max(u.geom0.x, 1.0);
+        let hh = max(u.geom0.y, 1.0);
+        let speed = u.geom0.z;
+        let sc = max(u.geom0.w, 0.2);
+        let seed = u.geom1.x;
+        let time = u.geom1.y * speed;
+        let opacity = u.inv1.w;
+        let lp = inv_xform(px);
+        if (abs(lp.x) > hw || abs(lp.y) > hh) {
+            return;
+        }
+        var p = vec2<f32>(lp.x / hw, lp.y / hh) * sc;
+        // Smooth organic domain warp
+        let wx = 0.22 * sin(p.y * 2.1 + time * 0.9 + seed) + 0.12 * cos(p.x * 1.7 - time * 0.7);
+        let wy = 0.22 * cos(p.x * 1.9 - time * 0.8 + seed * 1.7) + 0.12 * sin(p.y * 2.3 + time * 0.6);
+        p = p + vec2<f32>(wx, wy);
+
+        // 4 gently orbiting control anchors
+        let a0 = vec2<f32>(-0.55 + 0.28 * sin(time * 0.7 + seed), -0.45 + 0.24 * cos(time * 0.6));
+        let a1 = vec2<f32>(0.55 + 0.26 * cos(time * 0.65 + seed * 2.0), -0.40 + 0.28 * sin(time * 0.55));
+        let a2 = vec2<f32>(-0.45 + 0.30 * cos(time * 0.55 + seed * 3.0), 0.50 + 0.22 * sin(time * 0.75));
+        let a3 = vec2<f32>(0.50 + 0.25 * sin(time * 0.6 + seed * 4.0), 0.45 + 0.25 * cos(time * 0.5));
+
+        let w0 = exp(-1.55 * dot(p - a0, p - a0));
+        let w1 = exp(-1.55 * dot(p - a1, p - a1));
+        let w2 = exp(-1.55 * dot(p - a2, p - a2));
+        let w3 = exp(-1.55 * dot(p - a3, p - a3));
+        let wsum = max(w0 + w1 + w2 + w3, 1e-5);
+        let straight = (u.stop0 * w0 + u.stop1 * w1 + u.stop2 * w2 + u.stop3 * w3) / wsum;
+        let a = straight.a * opacity;
+        if (a > 1e-4) {
+            let premul = vec4<f32>(straight.rgb * a, a);
+            fb_a[idx] = blend_over(premul, fb_a[idx], u.blend);
+        }
+        return;
+    }
 }

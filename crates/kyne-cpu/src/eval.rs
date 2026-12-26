@@ -593,9 +593,22 @@ fn scale_scene_for_probe(scene: &mut Scene, s: f32) {
             | LayerKind::Image { w, h, .. }
             | LayerKind::Sequence { w, h, .. }
             | LayerKind::Chart { w, h, .. }
-            | LayerKind::Particles { w, h, .. } => {
+            | LayerKind::Particles { w, h, .. }
+            | LayerKind::MeshGradient { w, h, .. } => {
                 *w *= s;
                 *h *= s;
+            }
+            LayerKind::Grid {
+                w,
+                h,
+                spacing,
+                thickness,
+                ..
+            } => {
+                *w *= s;
+                *h *= s;
+                *spacing = (*spacing * s).max(4.0);
+                *thickness = (*thickness * s).max(0.5);
             }
             LayerKind::Group => {}
         }

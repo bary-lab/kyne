@@ -240,6 +240,15 @@ pub struct EnterExit {
     pub duration: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GridStyle {
+    #[default]
+    Dots,
+    Lines,
+    Perspective,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LayerKind {
@@ -316,6 +325,25 @@ pub enum LayerKind {
         w: f32,
         h: f32,
         config: ParticlesConfig,
+    },
+    Grid {
+        style: GridStyle,
+        w: f32,
+        h: f32,
+        spacing: f32,
+        thickness: f32,
+        color: Rgba8,
+        fade: f32,
+        scroll_x: f32,
+        scroll_y: f32,
+    },
+    MeshGradient {
+        w: f32,
+        h: f32,
+        colors: [Rgba8; 4],
+        speed: f32,
+        scale: f32,
+        seed: f32,
     },
 }
 

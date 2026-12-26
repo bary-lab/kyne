@@ -430,3 +430,15 @@
     - **Showcase 02 (3-Chart Data Race)**: `3.83 s (93.9 fps)` -> **`1.81 s (198.6 fps)`**!
     - **Showcase 03 (`bary` 3D Cinema)**: `2.77 s (130.0 fps)` -> **`2.24 s (160.6 fps)`** (`31.8×` faster than `v1.5.0`!)!
 - **Next-Round Plan (`v2.3.0`)**: Next-Gen Procedural GPU/CPU Motion Backdrops — **Animated 4-Point Mesh Aurora Gradients (`mesh`)** and **Dot-Matrix / Blueprint / Perspective Cyber Tech Grids (`grid`)** with radial vignette fade masks (Apple WWDC / Stripe / Linear / Vercel signature aesthetics)!
+
+---
+
+## `v2.3.0` — GPU/CPU Procedural Motion Backdrops: Organic Mesh Aurora (`mesh`) & Tech Grids (`grid`)
+- **Changes**:
+  - Added `LayerKind::MeshGradient` (`mesh ID w=.. h=.. colors=#C1,#C2,#C3,#C4 speed=.. scale=.. seed=..`) implementing an animated 4-point domain-warped organic aurora shader on both Metal/Vulkan/DX12 GPU (`mode 29` in `shader.wgsl`) and `kyne-cpu` (`draw_mesh_gradient_layer`).
+  - Added `LayerKind::Grid` (`grid ID style=dots|lines|perspective ...`) implementing precision dot-matrix, architectural blueprint (with major 4× accent lines), and scrolling 3D vanishing-horizon perspective floor grids with smooth radial edge fade (`mode 28` GPU + CPU parity).
+  - Updated compact `KYNE_SPEC` (remains strictly `< 1,000` tokens, verified by test).
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **31/31 passed, 0 warnings**.
+  - Visual Inspection (`read_file` on 3-panel preview rendered in `175.7 ms`): silky domain-warped aurora gradients, crisp dot-matrix, major/minor blueprint gridlines, and smooth vanishing-horizon 3D perspective floor grid.
+- **Next-Round Plan (`v2.4.0`)**: Broadcast **Kinetic Typography Engine** — per-character & per-word staggered spring rise (`stagger=char|word`), karaoke live word highlight sweep (`highlight=#HEX`, `karaoke=0..1`), masked baseline clip reveal, and optical text glow!

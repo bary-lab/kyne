@@ -1,8 +1,8 @@
 use crate::color::{BlendMode, Fill, Rgba8};
 use crate::scene::{
     AnimTrack, AudioSynthKind, AudioTrack, ChartKind, ChartSeries, Easing, EnterExit, FitMode,
-    Layer, LayerKind, ParticlesConfig, Scene, Shadow, Stroke, TextAlign, ToneMap, Transition,
-    TransitionKind,
+    GridStyle, Layer, LayerKind, ParticlesConfig, Scene, Shadow, Stroke, TextAlign, ToneMap,
+    Transition, TransitionKind,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -77,6 +77,8 @@ pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
             "seq" => scene.layers.push(parse_seq(&tokens[1..], line_no)?),
             "chart" => scene.layers.push(parse_chart(&tokens[1..], line_no)?),
             "particles" => scene.layers.push(parse_particles(&tokens[1..], line_no)?),
+            "grid" => scene.layers.push(parse_grid(&tokens[1..], line_no)?),
+            "mesh" => scene.layers.push(parse_mesh(&tokens[1..], line_no)?),
             "group" => scene.layers.push(parse_group(&tokens[1..], line_no)?),
             "anim" => scene.animations.push(parse_anim(&tokens[1..], line_no)?),
             "trans" => scene.transitions.push(parse_trans(&tokens[1..], line_no)?),
@@ -894,6 +896,94 @@ fn parse_particles(tokens: &[String], line: usize) -> Result<Layer, ParseError> 
                 speed,
                 seed,
             },
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_grid(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("grid");
+    let style = match kv
+        .get("style")
+        .or_else(|| kv.get("type"))
+        .copied()
+        .unwrap_or("dots")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "lines" | "blueprint" | "wire" => GridStyle::Lines,
+        "perspective" | "cyber" | "floor" => GridStyle::Perspective,
+        _ => GridStyle::Dots,
+    };
+    let w = f32_kv(&kv, "w", 1920.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 1080.0).map_err(|message| ParseError { line, message })?;
+    let spacing = f32_kv(&kv, "spacing", 48.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(6.0, 400.0);
+    let thickness = f32_kv(&kv, "thickness", 1.5)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.4, 24.0);
+    let color = kv
+        .get("color")
+        .and_then(|v| Rgba8::parse_hex(v))
+        .unwrap_or(Rgba8::new(148, 163, 184, 72));
+    let fade = f32_kv(&kv, "fade", 0.80)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.0, 1.0);
+    let scroll_x = f32_kv(&kv, "scroll_x", 0.0).map_err(|message| ParseError { line, message })?;
+    let scroll_y = f32_kv(&kv, "scroll_y", 0.0).map_err(|message| ParseError { line, message })?;
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Grid {
+            style,
+            w,
+            h,
+            spacing,
+            thickness,
+            color,
+            fade,
+            scroll_x,
+            scroll_y,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_mesh(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("mesh");
+    let w = f32_kv(&kv, "w", 1920.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 1080.0).map_err(|message| ParseError { line, message })?;
+    let mut colors = [
+        Rgba8::new(99, 102, 241, 255),
+        Rgba8::new(14, 165, 233, 255),
+        Rgba8::new(236, 72, 153, 255),
+        Rgba8::new(15, 23, 42, 255),
+    ];
+    if let Some(raw) = kv.get("colors") {
+        for (i, part) in raw.split(',').take(4).enumerate() {
+            if let Some(c) = Rgba8::parse_hex(part.trim()) {
+                colors[i] = c;
+            }
+        }
+    }
+    let speed = f32_kv(&kv, "speed", 0.6).map_err(|message| ParseError { line, message })?;
+    let scale = f32_kv(&kv, "scale", 1.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.2, 6.0);
+    let seed = f32_kv(&kv, "seed", 1.0).map_err(|message| ParseError { line, message })?;
+    let mut layer = Layer::new(
+        id,
+        LayerKind::MeshGradient {
+            w,
+            h,
+            colors,
+            speed,
+            scale,
+            seed,
         },
     );
     apply_common_layer_attrs(&mut layer, &kv, line)?;

@@ -1,7 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use kyne_core::{
-    Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, GradeConfig, LayerKind, Scene, Shadow,
-    ToneMap, TransitionKind, evaluate_scene,
+    Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, GradeConfig, GridStyle, LayerKind, Scene,
+    Shadow, ToneMap, TransitionKind, evaluate_scene,
 };
 use kyne_cpu::{
     FrameBuffer, RawImageRgba8, compositor::render_layer_tight_rgba8, list_sequence_frames,
@@ -981,6 +981,53 @@ impl GpuRenderer {
                 u.stroke_col = [c.r, c.g, c.b, c.a];
                 passes.push(u);
             }
+            LayerKind::Grid {
+                style,
+                w,
+                h,
+                spacing,
+                thickness,
+                color,
+                fade,
+                scroll_x,
+                scroll_y,
+            } => {
+                let Some(inv) = xform.inverse() else { return };
+                let style_id = match style {
+                    GridStyle::Dots => 0.0,
+                    GridStyle::Lines => 1.0,
+                    GridStyle::Perspective => 2.0,
+                };
+                let mut u = self.base_uniform(28);
+                u.blend = blend_id;
+                pack_inv(&inv, xform.approx_scale(), opacity, &mut u);
+                u.geom0 = [*w * 0.5, *h * 0.5, *spacing, *thickness];
+                u.geom1 = [style_id, *fade, *scroll_x, *scroll_y];
+                u.extra = [t, 0.0, 0.0, 0.0];
+                let c = color.to_linear();
+                u.stroke_col = [c.r, c.g, c.b, c.a];
+                passes.push(u);
+            }
+            LayerKind::MeshGradient {
+                w,
+                h,
+                colors,
+                speed,
+                scale,
+                seed,
+            } => {
+                let Some(inv) = xform.inverse() else { return };
+                let mut u = self.base_uniform(29);
+                u.blend = blend_id;
+                pack_inv(&inv, xform.approx_scale(), opacity, &mut u);
+                u.geom0 = [*w * 0.5, *h * 0.5, *speed, *scale];
+                u.geom1 = [*seed, t, 0.0, 0.0];
+                u.stop0 = colors[0].to_linear_straight();
+                u.stop1 = colors[1].to_linear_straight();
+                u.stop2 = colors[2].to_linear_straight();
+                u.stop3 = colors[3].to_linear_straight();
+                passes.push(u);
+            }
             LayerKind::Image {
                 src,
                 w,
@@ -1391,7 +1438,10 @@ fn gpu_hash21(x: f32, y: f32) -> f32 {
 
 fn needs_cpu_overlay_pass(layer: &kyne_core::Layer) -> bool {
     match &layer.kind {
-        LayerKind::Group | LayerKind::Particles { .. } => false,
+        LayerKind::Group
+        | LayerKind::Particles { .. }
+        | LayerKind::Grid { .. }
+        | LayerKind::MeshGradient { .. } => false,
         LayerKind::Rect { .. } | LayerKind::Circle { .. } | LayerKind::Line { .. } => {
             layer.blur > 0.5
         }
