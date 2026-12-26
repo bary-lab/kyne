@@ -160,3 +160,18 @@
   - Visual Inspection of raw `bary` source plate (`frame_0012.png`): crisp sapphire dispersion, rose-gold bezel, blued-steel hairspring, and Nero marble veining verified.
 - **Next-Round Weaknesses to Eliminate (`v0.11.0`)**:
   - Missing the AI-native closed loop! Need deterministic `eval --autofix` (detecting & auto-fixing black frames, silent audio tracks, text clipping / safe-area / overlap violations, A/V sync drift, and overexposure / highlight clipping) AND the Slim 5-tool MCP stdio JSON-RPC 2.0 server (`< 1,000` tokens verified!).
+
+---
+
+## `v0.11.0` — AI-Native Closed Loop: Deterministic `eval --autofix` QC & Slim 5-Tool MCP Server
+- **Changes**:
+  - Built deterministic QC & autofix engine (`kyne-cpu::eval`) covering all 5 failure classes: `black_frame`, `silent_audio`, `text_clipping`/`safe_area_overflow`/`text_overlap`, `av_sync_drift`, and `overexposure` — producing structured JSON metrics + deterministically repaired scenes (`--autofix --write`).
+  - Built zero-bloat Slim 5-tool MCP stdio JSON-RPC 2.0 server (`kyne mcp`: `kyne_spec`, `kyne_eval`, `kyne_preview`, `kyne_render`, `kyne_inspect`) with total `tools/list` schema strictly `< 1,000` tokens (verified by unit test!).
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **23/23 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Sizes (`release-lite` arm64):
+    - **`kyne-lite` = `952 KiB` (`975,200 B`)** (sub-1MB! budget `<= 1.5 MB`).
+    - **`kyne` (full GPU) = `2.28 MiB` (`2,394,544 B`)** (budget `<= 5.0 MB`).
+- **Next-Round Weaknesses to Eliminate (`v1.0.0`)**:
+  - Need all 3 flagship 1080p60 commercial showcases authored, QC-audited via `kyne eval`, rendered to Contact Sheets & MP4s, and ruthlessly art-directed via `read_file` visual inspection!

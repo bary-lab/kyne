@@ -1,8 +1,12 @@
+pub mod mcp;
+
 use kyne_audio::mix_scene_audio;
-use kyne_core::{KYNE_SPEC, Rgba8, parse_scene};
-use kyne_cpu::{FrameBuffer, render_frame, render_frames_parallel};
-use kyne_encode::{EncoderBackend, Mp4StreamEncoder};
-use std::path::PathBuf;
+use kyne_core::{KYNE_SPEC, Rgba8, Scene, parse_scene, serialize_scene};
+use kyne_cpu::{
+    FrameBuffer, evaluate_and_autofix, list_sequence_frames, render_frame, render_frames_parallel,
+};
+use kyne_encode::{EncoderBackend, Mp4StreamEncoder, available_encoders};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub fn run_cli(args: &[String], bin_name: &str) -> Result<(), String> {
@@ -20,6 +24,8 @@ pub fn run_cli(args: &[String], bin_name: &str) -> Result<(), String> {
             println!("{KYNE_SPEC}");
             Ok(())
         }
+        "mcp" => mcp::run_mcp_stdio(bin_name),
+        "eval" => cmd_eval(&args[1..]),
         "inspect" => cmd_inspect(&args[1..]),
         "render" => cmd_render(&args[1..]),
         "preview" => cmd_preview(&args[1..]),
@@ -29,20 +35,22 @@ pub fn run_cli(args: &[String], bin_name: &str) -> Result<(), String> {
 
 fn print_help(bin_name: &str) {
     println!(
-        "{bin_name} {} — AI-Native Headless Programmatic Video & Motion Graphics Engine
+        "{bin_name} {} — AI-Native Headless GPU Programmatic Video & Motion Graphics Engine
 
 USAGE:
   {bin_name} render <script.kyne> -o <out.mp4|out.png|out.wav> [--frame N] [--w W --h H] [--fps F] [--cpu] [--encoder auto|native|ffmpeg]
   {bin_name} preview <script.kyne> -o <sheet.png> [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
+  {bin_name} eval <script.kyne> [--autofix] [--write <fixed.json>]
+  {bin_name} mcp                                        Start Slim 5-tool MCP stdio server (< 1,000 tokens)
   {bin_name} inspect <script.kyne>
-  {bin_name} spec
+  {bin_name} spec                                       Print compact (< 1,000 token) Kyne-Pipe DSL spec
   {bin_name} --version | --help",
         env!("CARGO_PKG_VERSION")
     );
 }
 
-fn load_scene_arg(path: &str) -> Result<kyne_core::Scene, String> {
-    let text = if std::path::Path::new(path).exists() {
+fn load_scene_arg(path: &str) -> Result<Scene, String> {
+    let text = if !path.contains('\n') && Path::new(path).exists() {
         std::fs::read_to_string(path).map_err(|e| format!("read {path}: {e}"))?
     } else {
         path.to_string()
@@ -50,9 +58,52 @@ fn load_scene_arg(path: &str) -> Result<kyne_core::Scene, String> {
     parse_scene(&text).map_err(|e| format!("parse error: {e}"))
 }
 
+fn cmd_eval(args: &[String]) -> Result<(), String> {
+    let input = args.first().ok_or("eval requires <script.kyne>")?;
+    let scene = load_scene_arg(input)?;
+    let mut autofix = false;
+    let mut write_out: Option<PathBuf> = None;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--autofix" => autofix = true,
+            "--write" | "-o" => {
+                i += 1;
+                if let Some(p) = args.get(i) {
+                    write_out = Some(PathBuf::from(p));
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    let t0 = Instant::now();
+    let (report, fixed_scene) = evaluate_and_autofix(&scene, autofix);
+    if let Some(ref p) = write_out {
+        std::fs::write(p, serialize_scene(&fixed_scene))
+            .map_err(|e| format!("write {}: {e}", p.display()))?;
+    }
+    let mut out = serde_json::to_value(&report).unwrap_or_default();
+    out["elapsed_ms"] = serde_json::json!(t0.elapsed().as_secs_f64() * 1000.0);
+    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    if !report.passed && !autofix {
+        return Err(format!("eval failed with {} issue(s)", report.issues.len()));
+    }
+    Ok(())
+}
+
 fn cmd_inspect(args: &[String]) -> Result<(), String> {
     let input = args.first().ok_or("inspect requires <script.kyne>")?;
     let scene = load_scene_arg(input)?;
+    let mut seqs = Vec::new();
+    for l in &scene.layers {
+        if let kyne_core::LayerKind::Sequence { dir, pattern, .. } = &l.kind {
+            let frames = list_sequence_frames(dir, pattern.as_deref());
+            seqs.push(serde_json::json!({ "id": l.id, "dir": dir, "frames": frames.len() }));
+        }
+    }
     let summary = serde_json::json!({
         "width": scene.canvas.width,
         "height": scene.canvas.height,
@@ -63,10 +114,145 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
         "animations": scene.animations.len(),
         "transitions": scene.transitions.len(),
         "audio_tracks": scene.audio.len(),
+        "sequences": seqs,
+        "gpu_compiled": cfg!(feature = "gpu"),
+        "encoders": available_encoders(),
     });
     println!(
         "{}",
         serde_json::to_string_pretty(&summary).unwrap_or_default()
+    );
+    Ok(())
+}
+
+pub fn render_scene_to_path(
+    scene: &Scene,
+    out: &Path,
+    frame_idx: u32,
+    force_cpu: bool,
+    encoder_backend: EncoderBackend,
+) -> Result<(), String> {
+    let _ = force_cpu;
+    let t0 = Instant::now();
+    let ext = out
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4")
+        .to_ascii_lowercase();
+
+    if ext == "wav" {
+        let buf = mix_scene_audio(scene);
+        buf.save_wav(out)?;
+        let m = buf.analyze();
+        eprintln!(
+            "mixed audio ({:.2}s, rms {:.1} dBFS, peak {:.1} dBFS) -> {} in {:.1} ms",
+            m.duration_sec,
+            m.rms_dbfs,
+            m.peak_dbfs,
+            out.display(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        return Ok(());
+    }
+
+    if ext == "mp4" {
+        let total = scene.total_frames();
+        let audio = if scene.audio.is_empty() {
+            None
+        } else {
+            Some(mix_scene_audio(scene))
+        };
+        let mut enc = Mp4StreamEncoder::open(
+            out,
+            scene.canvas.width,
+            scene.canvas.height,
+            scene.canvas.fps,
+            audio,
+            encoder_backend,
+        )?;
+
+        #[cfg(feature = "gpu")]
+        if !force_cpu
+            && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
+        {
+            let adapter = gpu.adapter_name().to_string();
+            for fi in 0..total {
+                let rgb = gpu.render_frame_rgb24(scene, fi)?;
+                enc.push_rgb24_frame(&rgb)?;
+            }
+            enc.finish()?;
+            let elapsed = t0.elapsed().as_secs_f64();
+            eprintln!(
+                "encoded {} frames ({}x{} @{}fps, GPU: {}) -> {} in {:.2}s ({:.1} fps)",
+                total,
+                scene.canvas.width,
+                scene.canvas.height,
+                scene.canvas.fps,
+                adapter,
+                out.display(),
+                elapsed,
+                total as f64 / elapsed.max(1e-4)
+            );
+            return Ok(());
+        }
+
+        let batch_size = std::thread::available_parallelism()
+            .map(|n| n.get() * 2)
+            .unwrap_or(8)
+            .clamp(4, 24);
+        let mut start = 0u32;
+        while start < total {
+            let end = (start + batch_size as u32).min(total);
+            let indices: Vec<u32> = (start..end).collect();
+            let frames = render_frames_parallel(scene, &indices);
+            for fb in frames {
+                let rgb = fb.to_rgb8_bytes();
+                enc.push_rgb24_frame(&rgb)?;
+            }
+            start = end;
+        }
+        enc.finish()?;
+        let elapsed = t0.elapsed().as_secs_f64();
+        eprintln!(
+            "encoded {} frames ({}x{} @{}fps, CPU) -> {} in {:.2}s ({:.1} fps)",
+            total,
+            scene.canvas.width,
+            scene.canvas.height,
+            scene.canvas.fps,
+            out.display(),
+            elapsed,
+            total as f64 / elapsed.max(1e-4)
+        );
+        return Ok(());
+    }
+
+    #[cfg(feature = "gpu")]
+    if !force_cpu
+        && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
+    {
+        let fb = gpu.render_frame_fb(scene, frame_idx)?;
+        fb.save_png(out)?;
+        eprintln!(
+            "rendered frame {} ({}x{}, GPU: {}) -> {} in {:.1} ms",
+            frame_idx,
+            fb.width,
+            fb.height,
+            gpu.adapter_name(),
+            out.display(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        return Ok(());
+    }
+
+    let fb = render_frame(scene, frame_idx);
+    fb.save_png(out)?;
+    eprintln!(
+        "rendered frame {} ({}x{}, CPU) -> {} in {:.1} ms",
+        frame_idx,
+        fb.width,
+        fb.height,
+        out.display(),
+        t0.elapsed().as_secs_f64() * 1000.0
     );
     Ok(())
 }
@@ -130,129 +316,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         i += 1;
     }
 
-    let _ = force_cpu;
-    let t0 = Instant::now();
-    let ext = out
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("mp4")
-        .to_ascii_lowercase();
-
-    if ext == "wav" {
-        let buf = mix_scene_audio(&scene);
-        buf.save_wav(&out)?;
-        let m = buf.analyze();
-        eprintln!(
-            "mixed audio ({:.2}s, rms {:.1} dBFS, peak {:.1} dBFS) -> {} in {:.1} ms",
-            m.duration_sec,
-            m.rms_dbfs,
-            m.peak_dbfs,
-            out.display(),
-            t0.elapsed().as_secs_f64() * 1000.0
-        );
-        return Ok(());
-    }
-
-    if ext == "mp4" {
-        let total = scene.total_frames();
-        let audio = if scene.audio.is_empty() {
-            None
-        } else {
-            Some(mix_scene_audio(&scene))
-        };
-        let mut enc = Mp4StreamEncoder::open(
-            &out,
-            scene.canvas.width,
-            scene.canvas.height,
-            scene.canvas.fps,
-            audio,
-            encoder_backend,
-        )?;
-
-        #[cfg(feature = "gpu")]
-        if !force_cpu
-            && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
-        {
-            let adapter = gpu.adapter_name().to_string();
-            for fi in 0..total {
-                let rgb = gpu.render_frame_rgb24(&scene, fi)?;
-                enc.push_rgb24_frame(&rgb)?;
-            }
-            enc.finish()?;
-            let elapsed = t0.elapsed().as_secs_f64();
-            eprintln!(
-                "encoded {} frames ({}x{} @{}fps, GPU: {}) -> {} in {:.2}s ({:.1} fps)",
-                total,
-                scene.canvas.width,
-                scene.canvas.height,
-                scene.canvas.fps,
-                adapter,
-                out.display(),
-                elapsed,
-                total as f64 / elapsed.max(1e-4)
-            );
-            return Ok(());
-        }
-
-        let batch_size = std::thread::available_parallelism()
-            .map(|n| n.get() * 2)
-            .unwrap_or(8)
-            .clamp(4, 24);
-        let mut start = 0u32;
-        while start < total {
-            let end = (start + batch_size as u32).min(total);
-            let indices: Vec<u32> = (start..end).collect();
-            let frames = render_frames_parallel(&scene, &indices);
-            for fb in frames {
-                let rgb = fb.to_rgb8_bytes();
-                enc.push_rgb24_frame(&rgb)?;
-            }
-            start = end;
-        }
-        enc.finish()?;
-        let elapsed = t0.elapsed().as_secs_f64();
-        eprintln!(
-            "encoded {} frames ({}x{} @{}fps, CPU) -> {} in {:.2}s ({:.1} fps)",
-            total,
-            scene.canvas.width,
-            scene.canvas.height,
-            scene.canvas.fps,
-            out.display(),
-            elapsed,
-            total as f64 / elapsed.max(1e-4)
-        );
-        return Ok(());
-    }
-
-    #[cfg(feature = "gpu")]
-    if !force_cpu
-        && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
-    {
-        let fb = gpu.render_frame_fb(&scene, frame_idx)?;
-        fb.save_png(&out)?;
-        eprintln!(
-            "rendered frame {} ({}x{}, GPU: {}) -> {} in {:.1} ms",
-            frame_idx,
-            fb.width,
-            fb.height,
-            gpu.adapter_name(),
-            out.display(),
-            t0.elapsed().as_secs_f64() * 1000.0
-        );
-        return Ok(());
-    }
-
-    let fb = render_frame(&scene, frame_idx);
-    fb.save_png(&out)?;
-    eprintln!(
-        "rendered frame {} ({}x{}) -> {} in {:.1} ms",
-        frame_idx,
-        fb.width,
-        fb.height,
-        out.display(),
-        t0.elapsed().as_secs_f64() * 1000.0
-    );
-    Ok(())
+    render_scene_to_path(&scene, &out, frame_idx, force_cpu, encoder_backend)
 }
 
 fn cmd_preview(args: &[String]) -> Result<(), String> {
@@ -327,6 +391,7 @@ fn cmd_preview(args: &[String]) -> Result<(), String> {
     };
     #[cfg(not(feature = "gpu"))]
     let frames = render_frames_parallel(&scene, &indices);
+
     let sheet = FrameBuffer::build_contact_sheet(
         &frames,
         cols,

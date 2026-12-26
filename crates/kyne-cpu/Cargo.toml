@@ -7,4 +7,6 @@ license.workspace = true
 [dependencies]
 kyne-core.workspace = true
 kyne-vector.workspace = true
+kyne-audio.workspace = true
 png.workspace = true
+serde.workspace = true
