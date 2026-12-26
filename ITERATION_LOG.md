@@ -175,3 +175,23 @@
     - **`kyne` (full GPU) = `2.28 MiB` (`2,394,544 B`)** (budget `<= 5.0 MB`).
 - **Next-Round Weaknesses to Eliminate (`v1.0.0`)**:
   - Need all 3 flagship 1080p60 commercial showcases authored, QC-audited via `kyne eval`, rendered to Contact Sheets & MP4s, and ruthlessly art-directed via `read_file` visual inspection!
+
+---
+
+## `v1.0.0` — First Complete Commercial Production Milestone (3 Flagship 1080p60 Showcases)
+- **Changes**:
+  - Authored all 3 flagship commercial 1080p 60fps showcase pipelines:
+    1. [`examples/showcase_01_product_launch.kyne`](./examples/showcase_01_product_launch.kyne) (Apple/Linear 3-act product launch film with SVG icons, spring bento cards, zoom-blur transitions & sound design).
+    2. [`examples/showcase_02_data_race.kyne`](./examples/showcase_02_data_race.kyne) (Synchronized Bar-Chart Race + KPI Speedup + Area Trend telemetry dashboard).
+    3. [`examples/showcase_03_bary_cinema.kyne`](./examples/showcase_03_bary_cinema.kyne) (Cinema 2.39:1 `bary-pro` 3D Swiss Chronometer orbit with AgX grading, 2.4× anamorphic bloom, bilingual subtitles & cinema score).
+  - Audited all 3 via `kyne eval` and rendered 6-frame Contact Sheets (`docs/assets/v10_showcase_{01,02,03}_sheet.png`).
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **23/23 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - `kyne eval` on all 3 showcases: **ALL PASSED** (`0` black frames, `0` overexposed frames, `0` text clips, `0.0 ms` A/V sync drift, RMS `-21.8` to `-25.9 dBFS`).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `952 KiB`**, **`kyne` = `2.28 MiB`**.
+- **Visual Inspection Critique (`read_file` on `v10_showcase_{01,02,03}_sheet.png`) — Defects to Eliminate**:
+  1. `Showcase 01`: Mono badge text slightly overflows narrow pill containers (`hero_pill`, `hero_meta_bar`); ambient glow orbs look too small/spotlight-like instead of wide studio washes; bento cards have excess bottom whitespace.
+  2. `Showcase 02`: Bar-race ticks & values mix 0/1/2 decimal places (`0.00`, `12.5`, `157`); `hdr_pill` text crowds pill edge; `Area` right-side callout text sits close to panel border.
+  3. `Showcase 03`: Upper-left opening title sits on bright travertine wall with low contrast; closing `BARY × KYNE` end card needs a deeper frosted scrim so the gold title gleams cleanly.
+- **Next-Round Plan (`v1.1.0` – `v1.4.0`)**: Dedicated visual craft passes on typography/pills, Showcase 01, Showcase 02 charts, and Showcase 03 cinema post-compositing, re-verifying every Contact Sheet by eye!

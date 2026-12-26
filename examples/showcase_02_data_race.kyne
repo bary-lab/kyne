@@ -1,0 +1,29 @@
+# Showcase 02: Dynamic Data Visualization Race & Telemetry Dashboard (1080p @ 60fps, 6.0s)
+canvas 1920x1080 @60 dur=6.0 bg=radial(#10182E,#060912)
+grade aces exp=1.04 contrast=1.04 sat=1.06 vig=0.18 grain=0.006 bloom=0.22:0.78:1.2
+
+# Subtle ambient glow behind dashboard
+circle bg_g1 x=360 y=240 r=380 fill=radial(#6366F150,#06091200) blend=screen
+circle bg_g2 x=1580 y=840 r=360 fill=radial(#0EA5E944,#06091200) blend=screen
+
+# Top editorial header
+rect hdr_pill x=255 y=86 w=330 h=38 r=19 fill=#6366F128 stroke=#818CF866:1.2 enter=fade:0.4
+text hdr_badge "LIVE TELEMETRY · 1080P 60FPS" x=255 y=86 size=15 weight=600 fill=#A5B4FC tracking=2.0 mono=true enter=fade:0.4
+text hdr_title "Programmatic Video Engine Race · 程序化视频渲染引擎竞速" x=90 y=148 size=42 weight=700 fill=#F8FAFC align=left tracking=-1.0 enter=slide_up:0.55
+
+# Main Bar-Chart Race glass panel (left/top primary hero)
+rect main_card x=665 y=590 w=1150 h=780 r=28 fill=#0C1224D8 stroke=#FFFFFF20:1.4 shadow=0:24:60:#000000AA enter=fade:0.5
+chart race type=bar_race x=665 y=595 w=1090 h=720 title="1080p60 Motion Graphics Throughput" unit="fps" labels="2023 Q1,2024 Q1,2025 Q1,2026 Q4" data="Kyne Metal GPU:18>74>168>264:#6366F1;FFmpeg filter:42>46>51>55:#38BDF8;Revideo Canvas:16>24>34>44:#34D399;Remotion Chrome:10>15>20>26:#F472B6;MoviePy Python:4>5>6>8:#FB923C"
+
+# Right Side Column: Top KPI Speedup Card + Bottom Area Trend Sparkline
+rect kpi_card x=1555 y=355 w=550 h=310 r=28 fill=#0F172ED8 stroke=#818CF844:1.5 shadow=0:20:50:#00000099 enter=slide_left:0.65
+chart kpi1 type=kpi x=1555 y=360 w=490 h=260 title="KYNE GPU PEAK THROUGHPUT" unit="fps" data="10.2x Faster vs Browser Stack:18>74>168>264:#818CF8"
+
+rect area_card x=1555 y=755 w=550 h=450 r=28 fill=#0C1224D8 stroke=#FFFFFF20:1.4 shadow=0:20:50:#00000099 enter=slide_left:0.75
+chart trend type=area x=1555 y=760 w=505 h=405 title="Throughput Curve (fps)" unit="" labels="Q1,Q2,Q3,Q4" data="Kyne:18>74>168>264:#38BDF8;Remotion:10>15>20>26:#F472B6"
+
+# Audio score: crisp rhythmic data pulse + warm synth bed + milestone chimes
+audio bed synth=pad freq=130.81 t=0.0 dur=6.0 vol=-16db fade=0.3:0.6 lowpass=1200
+audio arp synth=arp freq=261.63 t=0.2 dur=5.6 vol=-15db fade=0.2:0.5 lowpass=2400
+audio overtake synth=chime freq=587.33 t=2.1 dur=1.0 vol=-10db
+audio peak synth=chime freq=783.99 t=5.0 dur=1.0 vol=-8db
