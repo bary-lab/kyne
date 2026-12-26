@@ -27,6 +27,7 @@ pub fn run_cli(args: &[String], bin_name: &str) -> Result<(), String> {
         "mcp" => mcp::run_mcp_stdio(bin_name),
         "eval" => cmd_eval(&args[1..]),
         "inspect" => cmd_inspect(&args[1..]),
+        "bench" => cmd_bench(&args[1..], bin_name),
         "render" => cmd_render(&args[1..]),
         "preview" => cmd_preview(&args[1..]),
         other => Err(format!("unknown subcommand `{other}` (run `{bin_name} --help`)")),
@@ -41,6 +42,7 @@ USAGE:
   {bin_name} render <script.kyne> -o <out.mp4|out.png|out.wav> [--frame N] [--w W --h H] [--fps F] [--cpu] [--encoder auto|native|ffmpeg]
   {bin_name} preview <script.kyne> -o <sheet.png> [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
   {bin_name} eval <script.kyne> [--autofix] [--write <fixed.json>]
+  {bin_name} bench <script.kyne> [--frames N] [--cpu] [--json]
   {bin_name} mcp                                        Start Slim 5-tool MCP stdio server (< 1,000 tokens)
   {bin_name} inspect <script.kyne>
   {bin_name} spec                                       Print compact (< 1,000 token) Kyne-Pipe DSL spec
@@ -226,18 +228,28 @@ pub fn render_scene_to_path(
             .map(|n| n.get() * 2)
             .unwrap_or(8)
             .clamp(4, 24);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(batch_size);
+        let enc_handle = std::thread::spawn(move || -> Result<(), String> {
+            while let Ok(rgba) = rx.recv() {
+                enc.push_rgba8_frame(&rgba)?;
+            }
+            enc.finish()
+        });
         let mut start = 0u32;
         while start < total {
             let end = (start + batch_size as u32).min(total);
             let indices: Vec<u32> = (start..end).collect();
             let frames = render_frames_parallel(scene, &indices);
             for fb in frames {
-                let rgb = fb.to_rgb8_bytes();
-                enc.push_rgb24_frame(&rgb)?;
+                tx.send(fb.to_rgba8_bytes())
+                    .map_err(|_| "encoder channel closed".to_string())?;
             }
             start = end;
         }
-        enc.finish()?;
+        drop(tx);
+        enc_handle
+            .join()
+            .map_err(|_| "encoder thread panicked".to_string())??;
         let elapsed = t0.elapsed().as_secs_f64();
         eprintln!(
             "encoded {} frames ({}x{} @{}fps, CPU) -> {} in {:.2}s ({:.1} fps)",
@@ -434,5 +446,183 @@ fn cmd_preview(args: &[String]) -> Result<(), String> {
         out.display(),
         t0.elapsed().as_secs_f64() * 1000.0
     );
+    Ok(())
+}
+
+#[cfg(unix)]
+fn peak_rss_mb() -> f64 {
+    #[repr(C)]
+    struct Timeval {
+        tv_sec: i64,
+        tv_usec: i64,
+    }
+    #[repr(C)]
+    struct Rusage {
+        ru_utime: Timeval,
+        ru_stime: Timeval,
+        ru_maxrss: i64,
+        _rest: [i64; 13],
+    }
+    unsafe extern "C" {
+        fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+    }
+    let mut usage: Rusage = unsafe { std::mem::zeroed() };
+    let rc = unsafe { getrusage(0, &mut usage) }; // RUSAGE_SELF = 0
+    if rc != 0 {
+        return 0.0;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        usage.ru_maxrss as f64 / (1024.0 * 1024.0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        usage.ru_maxrss as f64 / 1024.0
+    }
+}
+
+#[cfg(not(unix))]
+fn peak_rss_mb() -> f64 {
+    0.0
+}
+
+fn cmd_bench(args: &[String], bin_name: &str) -> Result<(), String> {
+    let input = args.first().ok_or("bench requires <script.kyne>")?;
+    let mut frames_override: Option<u32> = None;
+    let mut force_cpu = false;
+    let mut json_out = false;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--frames" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    frames_override = v.parse().ok();
+                }
+            }
+            "--cpu" => force_cpu = true,
+            "--json" => json_out = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    let _ = force_cpu;
+
+    let t_parse = Instant::now();
+    let scene = load_scene_arg(input)?;
+    let parse_ms = t_parse.elapsed().as_secs_f64() * 1000.0;
+    let total_frames = frames_override.unwrap_or_else(|| scene.total_frames()).max(1);
+
+    let bin_bytes = std::env::current_exe()
+        .ok()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map_or(0u64, |m| m.len());
+
+    let t_init = Instant::now();
+    #[allow(unused_mut)]
+    let mut backend = "CPU".to_string();
+    let render_s: f64;
+    let init_ms: f64;
+
+    #[cfg(feature = "gpu")]
+    if !force_cpu
+        && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
+    {
+        backend = format!("GPU: {}", gpu.adapter_name());
+        init_ms = t_init.elapsed().as_secs_f64() * 1000.0;
+        let t_render = Instant::now();
+        let mut checksum = 0u64;
+        if scene.canvas.width.is_multiple_of(4) && scene.canvas.height.is_multiple_of(2) {
+            gpu.render_frames_streaming_nv12(&scene, total_frames, |nv12| {
+                checksum = checksum.wrapping_add(nv12.first().copied().unwrap_or(0) as u64);
+                Ok(())
+            })?;
+        } else {
+            gpu.render_frames_streaming(&scene, total_frames, |rgba| {
+                checksum = checksum.wrapping_add(rgba.first().copied().unwrap_or(0) as u64);
+                Ok(())
+            })?;
+        }
+        std::hint::black_box(checksum);
+        render_s = t_render.elapsed().as_secs_f64();
+    } else {
+        init_ms = t_init.elapsed().as_secs_f64() * 1000.0;
+        let t_render = Instant::now();
+        let indices: Vec<u32> = (0..total_frames).collect();
+        let batch_size = std::thread::available_parallelism()
+            .map(|n| n.get() * 2)
+            .unwrap_or(8)
+            .clamp(4, 24);
+        let mut checksum = 0u64;
+        for chunk in indices.chunks(batch_size) {
+            let frames = render_frames_parallel(&scene, chunk);
+            for fb in frames {
+                checksum = checksum.wrapping_add(fb.pixels.len() as u64);
+            }
+        }
+        std::hint::black_box(checksum);
+        render_s = t_render.elapsed().as_secs_f64();
+    }
+
+    #[cfg(not(feature = "gpu"))]
+    {
+        init_ms = t_init.elapsed().as_secs_f64() * 1000.0;
+        let t_render = Instant::now();
+        let indices: Vec<u32> = (0..total_frames).collect();
+        let batch_size = std::thread::available_parallelism()
+            .map(|n| n.get() * 2)
+            .unwrap_or(8)
+            .clamp(4, 24);
+        let mut checksum = 0u64;
+        for chunk in indices.chunks(batch_size) {
+            let frames = render_frames_parallel(&scene, chunk);
+            for fb in frames {
+                checksum = checksum.wrapping_add(fb.pixels.len() as u64);
+            }
+        }
+        std::hint::black_box(checksum);
+        render_s = t_render.elapsed().as_secs_f64();
+    }
+
+    let fps = total_frames as f64 / render_s.max(1e-6);
+    let ms_per_frame = (render_s * 1000.0) / total_frames as f64;
+    let rss = peak_rss_mb();
+
+    let payload = serde_json::json!({
+        "binary": bin_name,
+        "version": env!("CARGO_PKG_VERSION"),
+        "binary_bytes": bin_bytes,
+        "backend": backend,
+        "width": scene.canvas.width,
+        "height": scene.canvas.height,
+        "fps_target": scene.canvas.fps,
+        "frames": total_frames,
+        "parse_ms": (parse_ms * 100.0).round() / 100.0,
+        "init_ms": (init_ms * 100.0).round() / 100.0,
+        "render_s": (render_s * 1000.0).round() / 1000.0,
+        "render_fps": (fps * 10.0).round() / 10.0,
+        "ms_per_frame": (ms_per_frame * 100.0).round() / 100.0,
+        "peak_rss_mb": (rss * 10.0).round() / 10.0,
+    });
+
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_default());
+    } else {
+        println!(
+            "{bin_name} {} [{}] {}x{} × {} frames | init {:.1}ms | render {:.2}s ({:.1} fps, {:.2} ms/f) | peak RSS {:.1} MB | bin {:.2} MiB",
+            env!("CARGO_PKG_VERSION"),
+            backend,
+            scene.canvas.width,
+            scene.canvas.height,
+            total_frames,
+            parse_ms + init_ms,
+            render_s,
+            fps,
+            ms_per_frame,
+            rss,
+            bin_bytes as f64 / (1024.0 * 1024.0)
+        );
+    }
     Ok(())
 }

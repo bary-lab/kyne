@@ -1,6 +1,7 @@
 use crate::raster::{CoverageMask, FillRule, Path, rasterize_path_tight};
 use kyne_core::TextAlign;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 use ttf_parser::{Face, GlyphId, OutlineBuilder, Tag};
@@ -30,6 +31,7 @@ struct GlyphCacheKey {
 
 static FONT_BANK: OnceLock<FontBank> = OnceLock::new();
 static GLYPH_CACHE: OnceLock<RwLock<HashMap<GlyphCacheKey, Arc<CoverageMask>>>> = OnceLock::new();
+static LAYOUT_CACHE: OnceLock<RwLock<HashMap<u64, TextLayout>>> = OnceLock::new();
 
 fn font_bank() -> &'static FontBank {
     FONT_BANK.get_or_init(discover_system_fonts)
@@ -37,6 +39,10 @@ fn font_bank() -> &'static FontBank {
 
 fn glyph_cache() -> &'static RwLock<HashMap<GlyphCacheKey, Arc<CoverageMask>>> {
     GLYPH_CACHE.get_or_init(|| RwLock::new(HashMap::with_capacity(2048)))
+}
+
+fn layout_cache() -> &'static RwLock<HashMap<u64, TextLayout>> {
+    LAYOUT_CACHE.get_or_init(|| RwLock::new(HashMap::with_capacity(512)))
 }
 
 struct NullOutline {
@@ -501,6 +507,37 @@ struct ShapedChar {
 /// Lay out UTF-8 / CJK+Latin mixed text centered vertically around local `(0, 0)` with
 /// horizontal alignment relative to `x = 0`.
 pub fn layout_text(text: &str, style: &TextStyle<'_>, rasterize_glyphs: bool) -> TextLayout {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    style.size.to_bits().hash(&mut hasher);
+    style.weight.hash(&mut hasher);
+    (style.align as u8).hash(&mut hasher);
+    style.tracking.to_bits().hash(&mut hasher);
+    style.line_height.to_bits().hash(&mut hasher);
+    style.max_width.map(f32::to_bits).hash(&mut hasher);
+    style.font_path.hash(&mut hasher);
+    style.mono.hash(&mut hasher);
+    style.tabular.hash(&mut hasher);
+    rasterize_glyphs.hash(&mut hasher);
+    let cache_key = hasher.finish();
+
+    if let Ok(cache) = layout_cache().read()
+        && let Some(hit) = cache.get(&cache_key)
+    {
+        return hit.clone();
+    }
+
+    let computed = layout_text_uncached(text, style, rasterize_glyphs);
+    if let Ok(mut cache) = layout_cache().write() {
+        if cache.len() > 1024 {
+            cache.clear();
+        }
+        cache.insert(cache_key, computed.clone());
+    }
+    computed
+}
+
+fn layout_text_uncached(text: &str, style: &TextStyle<'_>, rasterize_glyphs: bool) -> TextLayout {
     let bank = font_bank();
     let size = style.size.max(4.0);
     let weight = style.weight.clamp(100, 900);

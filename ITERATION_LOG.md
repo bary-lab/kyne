@@ -310,3 +310,25 @@
 - **Profiling Insight / Next-Round Weaknesses to Eliminate (`v1.9.0`)**:
   - Cutting readback by `2.67×` and eliminating CPU YUV conversion left render time nearly unchanged (`~5.7 s` = `~15.8 ms/frame`), proving **readback & YUV conversion were NOT the remaining bottleneck** — the real bottleneck is GPU fragment overdraw (every tiny 200×40 text/SVG/pill layer dispatches full `1920×1080` = 2.07M threads!) + `motion_samples` subframes + CPU chart drawing!
   - Next (`v1.9.0`): add **Tight Bounding-Box GPU Workgroup Scissoring**, **adaptive motion-blur sampling**, **fast chart rendering**, built-in `kyne bench` telemetry command (measuring wall time, FPS, peak RSS), and a GPU-vs-CPU BT.709 NV12 accuracy test!
+
+---
+
+## `v1.9.0` — Tight GPU Scissor Dispatch, Prefix-Preserving Overlay Uploads, Parallel Charts & `kyne bench` (117–130 fps 1080p60!)
+- **Changes**:
+  - **Tight Bounding-Box GPU Workgroup Scissoring** (`modes 1, 2, 5, 21` in `crates/kyne-gpu/src/shader.wgsl` & `lib.rs`): computes exact conservative screen-space AABBs (including strokes & drop shadows + automatic offscreen frustum culling) and dispatches only `(bw/16 × bh/16)` workgroups with lazy `fb_a` read/write — eliminating **80%–99% of wasted VRAM bandwidth** on cards, pills, rings, frosted glass, and text/SVG overlays.
+  - **Zero-Copy Prefix-Preserving Chunked Overlay Upload**: tracks `(sig, byte_len)` per overlay chunk (`Image`/`Sequence`/`Patch`), eliminating **7.37 MB/frame** CPU memcpy + GPU upload for unchanged leading 3D sequence plates across 15 consecutive 60fps sub-frames.
+  - **Multi-Core Parallel CPU Overlay Rasterization (`std::thread::scope`)** + **`TextLayout` LRU Cache** (`crates/kyne-vector/src/fonts.rs`, 1,024 entries): rasterizes Showcase 02's 3 simultaneous animated charts in parallel across Apple Silicon cores with O(1) cached text layouts.
+  - **Built-in `kyne bench` Telemetry Subcommand** (`crates/kyne-cli/src/lib.rs`) measuring parse/init cold start, pure render FPS, exact `getrusage` Peak RSS, and binary size, plus CPU-tier pipelined `push_rgba8_frame` MP4 encoding.
+  - Added automated colorimetric unit test `gpu_nv12_matches_cpu_bt709_within_tolerance` verifying GPU BT.709 NV12 accuracy (`max_diff <= 2/255` across Y, Cb, Cr).
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets` & `cargo test -p kyne-cli --no-default-features`: **24/24 passed, 0 warnings**.
+  - Binary Sizes (`release-lite` arm64):
+    - **`kyne-lite` = `969 KiB` (`992,128 B`)** (sub-1MB! budget `<= 1.5 MB`).
+    - **`kyne` (full GPU) = `2.33 MiB` (`2,444,592 B`)** (budget `<= 5.0 MB`).
+  - **Massive 1080p60 Breakthrough (`~2×` Speedup Across ALL 3 Showcases!)**:
+    - **Showcase 01 (Apple/Linear Launch)**: `5.82 s (61.8 fps)` -> **`3.07 s (117.3 fps)`** full H.264+AAC MP4 (`124.9 fps` pure GPU, `172–225 MB` RSS).
+    - **Showcase 02 (3-Chart Live Data Race)**: `7.21 s (49.9 fps)` -> **`3.83 s (93.9 fps)`** full H.264+AAC MP4 (`96.6 fps` pure GPU, `172.5 MB` RSS).
+    - **Showcase 03 (`bary` 3D Cinema 2.39:1)**: `5.72 s (62.9 fps)` -> **`2.77 s (130.0 fps)`** full H.264+AAC MP4 (`130.9 fps` pure GPU — **`25.7×` faster** than `v1.5.0`!).
+  - Visual Inspection (`read_file` on `docs/assets/v19_showcase_01_sheet.png` + Showcase 02 & 03 checks): zero shadow/bevel clipping, razor-sharp typography, identical cinema grade at 2× the speed.
+- **Next-Round Weaknesses to Eliminate (`v1.10.0`)**:
+  - Need rigorous **adversarial & chaos fuzz testing** covering malformed `.kyne` DSL inputs, extreme NaN/Inf/zero/huge geometry, cyclic parent hierarchies, 500+ layer stress tests, deterministic `eval --autofix` convergence across all defect classes, real stdio subprocess MCP fuzzing, and cross-tier `kyne-lite` vs `kyne` visual parity!

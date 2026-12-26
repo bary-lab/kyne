@@ -1,14 +1,15 @@
 use bytemuck::{Pod, Zeroable};
 use kyne_core::{
-    Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, GradeConfig, LayerKind, Scene, ToneMap,
-    TransitionKind, evaluate_scene,
+    Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, GradeConfig, LayerKind, Scene, Shadow,
+    ToneMap, TransitionKind, evaluate_scene,
 };
 use kyne_cpu::{
-    FrameBuffer, compositor::render_layer_tight_rgba8, list_sequence_frames,
+    FrameBuffer, RawImageRgba8, compositor::render_layer_tight_rgba8, list_sequence_frames,
     load_cached_image_rgba8,
 };
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 const UNIFORM_SLOT_BYTES: u64 = 512; // >= 256-byte minUniformBufferOffsetAlignment & > sizeof(GpuUniforms)=320
 const MAX_PASSES_PER_FRAME: usize = 256;
@@ -50,7 +51,26 @@ struct CachedPatch {
     oy: i32,
     w: u32,
     h: u32,
-    rgba: Vec<u8>,
+    rgba: Arc<Vec<u8>>,
+}
+
+enum OverlayBytes {
+    Image(Arc<RawImageRgba8>),
+    Patch(Arc<Vec<u8>>),
+}
+
+impl OverlayBytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Image(img) => &img.rgba,
+            Self::Patch(buf) => buf,
+        }
+    }
+}
+
+struct OverlayChunk {
+    sig: u64,
+    bytes: OverlayBytes,
 }
 
 pub struct GpuRenderer {
@@ -71,8 +91,7 @@ pub struct GpuRenderer {
     bind_group: wgpu::BindGroup,
     adapter_name: String,
     patch_cache: HashMap<u64, CachedPatch>,
-    last_overlay_hash: u64,
-    last_overlay_len: usize,
+    last_overlay_chunks: Vec<(u64, usize)>,
 }
 
 impl GpuRenderer {
@@ -185,8 +204,7 @@ impl GpuRenderer {
             bind_group,
             adapter_name,
             patch_cache: HashMap::new(),
-            last_overlay_hash: 0,
-            last_overlay_len: 0,
+            last_overlay_chunks: Vec::new(),
         })
     }
 
@@ -220,8 +238,7 @@ impl GpuRenderer {
         self.readback_bufs = readback_bufs;
         self.bind_group = bind_group;
         self.patch_cache.clear();
-        self.last_overlay_hash = 0;
-        self.last_overlay_len = 0;
+        self.last_overlay_chunks.clear();
     }
 
     /// Stream an entire sequence directly as GPU-packed BT.709 NV12 frames (`3.11 MB` at 1080p —
@@ -427,8 +444,8 @@ impl GpuRenderer {
         };
 
         let mut passes: Vec<GpuUniforms> = Vec::with_capacity(32);
-        let mut overlay_arena: Vec<u8> = Vec::new();
-        let mut overlay_hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut overlay_chunks: Vec<OverlayChunk> = Vec::with_capacity(16);
+        let mut overlay_total_bytes: usize = 0;
 
         let eval_center = evaluate_scene(scene, base_t);
         if samples == 1 {
@@ -436,8 +453,8 @@ impl GpuRenderer {
                 scene,
                 base_t,
                 &mut passes,
-                &mut overlay_arena,
-                &mut overlay_hasher,
+                &mut overlay_chunks,
+                &mut overlay_total_bytes,
             );
         } else {
             passes.push(self.base_uniform(13));
@@ -450,8 +467,8 @@ impl GpuRenderer {
                     scene,
                     t,
                     &mut passes,
-                    &mut overlay_arena,
-                    &mut overlay_hasher,
+                    &mut overlay_chunks,
+                    &mut overlay_total_bytes,
                 );
                 let mut acc_u = self.base_uniform(6);
                 acc_u.grade2[3] = weight;
@@ -523,8 +540,8 @@ impl GpuRenderer {
         }
 
         // Grow overlay GPU buffer if needed for heavy multi-image scenes
-        if overlay_arena.len() > self.overlay_capacity_bytes {
-            let new_cap = overlay_arena.len().next_power_of_two();
+        if overlay_total_bytes > self.overlay_capacity_bytes {
+            let new_cap = overlay_total_bytes.next_power_of_two();
             let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_bufs, bind_group) =
                 create_frame_resources(
                     &self.device,
@@ -542,18 +559,38 @@ impl GpuRenderer {
             self.out_rgba8 = out_rgba8;
             self.readback_bufs = readback_bufs;
             self.bind_group = bind_group;
-            self.last_overlay_hash = 0;
-            self.last_overlay_len = 0;
+            self.last_overlay_chunks.clear();
         }
 
-        // Skip redundant GPU overlay uploads when all overlay contents & offsets match previous frame!
-        let ov_hash = overlay_hasher.finish();
-        if !overlay_arena.is_empty()
-            && (ov_hash != self.last_overlay_hash || overlay_arena.len() != self.last_overlay_len)
-        {
-            self.queue.write_buffer(&self.overlay_buf, 0, &overlay_arena);
-            self.last_overlay_hash = ov_hash;
-            self.last_overlay_len = overlay_arena.len();
+        // Prefix-preserving GPU overlay upload: skips CPU memcpy AND GPU upload for unchanged
+        // leading Image/Sequence plates (e.g. 7.37 MB bary 3D frames across 15 subframes!).
+        let mut match_idx = 0usize;
+        let mut dirty_offset = 0usize;
+        while match_idx < overlay_chunks.len() && match_idx < self.last_overlay_chunks.len() {
+            let ch = &overlay_chunks[match_idx];
+            let ch_len = ch.bytes.as_slice().len();
+            if self.last_overlay_chunks[match_idx] == (ch.sig, ch_len) {
+                dirty_offset += ch_len;
+                match_idx += 1;
+            } else {
+                break;
+            }
+        }
+        if match_idx < overlay_chunks.len() {
+            let tail_len = overlay_total_bytes - dirty_offset;
+            if tail_len > 0 {
+                let mut tail = Vec::with_capacity(tail_len);
+                for ch in &overlay_chunks[match_idx..] {
+                    tail.extend_from_slice(ch.bytes.as_slice());
+                }
+                self.queue
+                    .write_buffer(&self.overlay_buf, dirty_offset as u64, &tail);
+            }
+        }
+        self.last_overlay_chunks.clear();
+        for ch in &overlay_chunks {
+            self.last_overlay_chunks
+                .push((ch.sig, ch.bytes.as_slice().len()));
         }
 
         let pass_count = passes.len().min(MAX_PASSES_PER_FRAME);
@@ -585,7 +622,13 @@ impl GpuRenderer {
             for (i, u) in passes.iter().take(pass_count).enumerate() {
                 let dyn_offset = (i as u32) * (UNIFORM_SLOT_BYTES as u32);
                 cpass.set_bind_group(0, &self.bind_group, &[dyn_offset]);
-                if (22..=25).contains(&u.mode) {
+                if matches!(u.mode, 1 | 2 | 5 | 21) {
+                    let bw = (u.extra[2].ceil().max(0.0)) as u32;
+                    let bh = (u.extra[3].ceil().max(0.0)) as u32;
+                    if bw > 0 && bh > 0 {
+                        cpass.dispatch_workgroups(bw.div_ceil(16), bh.div_ceil(16), 1);
+                    }
+                } else if (22..=25).contains(&u.mode) {
                     cpass.dispatch_workgroups(q_wg_x, q_wg_y, 1);
                 } else if u.mode == 27 {
                     cpass.dispatch_workgroups(nv12_wg_x, nv12_wg_y, 1);
@@ -631,8 +674,8 @@ impl GpuRenderer {
         scene: &Scene,
         t: f32,
         passes: &mut Vec<GpuUniforms>,
-        overlay_arena: &mut Vec<u8>,
-        overlay_hasher: &mut std::collections::hash_map::DefaultHasher,
+        overlay_chunks: &mut Vec<OverlayChunk>,
+        overlay_total_bytes: &mut usize,
     ) {
         let eval = evaluate_scene(scene, t);
 
@@ -641,11 +684,67 @@ impl GpuRenderer {
         pack_fill(&scene.canvas.background, &mut bg_u);
         passes.push(bg_u);
 
-        for ev in &eval.layers {
+        // Pre-rasterize multiple uncached CPU overlay layers (e.g. Showcase 02's 3 charts) in parallel!
+        let mut pending_cpu: Vec<(usize, &EvaluatedLayer)> = Vec::new();
+        for (idx, ev) in eval.layers.iter().enumerate() {
             if !ev.layer.is_visible_at(t, scene.canvas.duration) || ev.world_opacity <= 1e-4 {
                 continue;
             }
-            self.record_layer(ev, t, passes, overlay_arena, overlay_hasher);
+            if needs_cpu_overlay_pass(&ev.layer) {
+                let key = overlay_cache_key(ev, t);
+                let hit = key.is_some_and(|k| self.patch_cache.contains_key(&k));
+                if !hit {
+                    pending_cpu.push((idx, ev));
+                }
+            }
+        }
+
+        let mut pre_rasterized: HashMap<usize, CachedPatch> = HashMap::new();
+        if pending_cpu.len() >= 2 {
+            let cw = self.width;
+            let ch = self.height;
+            let rendered: Vec<(usize, Option<CachedPatch>)> = std::thread::scope(|s| {
+                let handles: Vec<_> = pending_cpu
+                    .iter()
+                    .map(|&(idx, ev)| {
+                        s.spawn(move || {
+                            let patch = render_layer_tight_rgba8(ev, cw, ch, t).map(
+                                |(ox, oy, w, h, rgba)| CachedPatch {
+                                    ox,
+                                    oy,
+                                    w,
+                                    h,
+                                    rgba: Arc::new(rgba),
+                                },
+                            );
+                            (idx, patch)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().unwrap_or((0, None)))
+                    .collect()
+            });
+            for (idx, maybe_patch) in rendered {
+                if let Some(p) = maybe_patch {
+                    if let Some(key) = overlay_cache_key(&eval.layers[idx], t) {
+                        if self.patch_cache.len() > 256 {
+                            self.patch_cache.clear();
+                        }
+                        self.patch_cache.insert(key, p.clone());
+                    }
+                    pre_rasterized.insert(idx, p);
+                }
+            }
+        }
+
+        for (idx, ev) in eval.layers.iter().enumerate() {
+            if !ev.layer.is_visible_at(t, scene.canvas.duration) || ev.world_opacity <= 1e-4 {
+                continue;
+            }
+            let pre = pre_rasterized.remove(&idx);
+            self.record_layer(ev, t, passes, overlay_chunks, overlay_total_bytes, pre);
         }
     }
 
@@ -654,8 +753,9 @@ impl GpuRenderer {
         ev: &EvaluatedLayer,
         t: f32,
         passes: &mut Vec<GpuUniforms>,
-        overlay_arena: &mut Vec<u8>,
-        overlay_hasher: &mut std::collections::hash_map::DefaultHasher,
+        overlay_chunks: &mut Vec<OverlayChunk>,
+        overlay_total_bytes: &mut usize,
+        pre_patch: Option<CachedPatch>,
     ) {
         let layer = &ev.layer;
         let xform = ev.world_transform;
@@ -676,8 +776,12 @@ impl GpuRenderer {
                 let hh = *h * 0.5;
                 let r = radius.clamp(0.0, hw.min(hh));
                 let px_scale = xform.approx_scale();
+                let sw_px = stroke.map_or(0.0, |s| s.width * px_scale);
 
-                if layer.backdrop_blur > 0.5 {
+                if layer.backdrop_blur > 0.5
+                    && let Some(glass_box) =
+                        scissor_for_rect(xform, hw, hh, 0.0, None, self.width, self.height)
+                {
                     // Quarter-res frosted glass backdrop blur (64x faster + silkier VisionOS frost!)
                     let qw = self.width.div_ceil(4).max(1) as f32;
                     let qh = self.height.div_ceil(4).max(1) as f32;
@@ -697,14 +801,20 @@ impl GpuRenderer {
                     let mut mix_u = self.base_uniform(21);
                     pack_inv(&inv, px_scale, opacity, &mut mix_u);
                     mix_u.geom0 = [hw, hh, r, 0.0];
-                    mix_u.extra = [qw, qh, 0.0, 0.0];
+                    mix_u.extra = glass_box;
                     passes.push(mix_u);
                 }
 
+                let Some(rect_box) =
+                    scissor_for_rect(xform, hw, hh, sw_px, layer.shadow, self.width, self.height)
+                else {
+                    return;
+                };
                 let mut u = self.base_uniform(1);
                 u.blend = blend_id;
                 pack_inv(&inv, px_scale, opacity, &mut u);
-                u.geom0 = [hw, hh, r, stroke.map_or(0.0, |s| s.width * px_scale)];
+                u.geom0 = [hw, hh, r, sw_px];
+                u.extra = rect_box;
                 pack_fill(fill, &mut u);
                 if let Some(st) = stroke {
                     u.fill_meta[3] = 1.0;
@@ -728,15 +838,23 @@ impl GpuRenderer {
                 let Some(inv) = xform.inverse() else { return };
                 let px_scale = xform.approx_scale();
                 if (*arc_sweep_deg - 360.0).abs() < 0.01 {
+                    let sw_px = stroke.map_or(0.0, |s| s.width * px_scale);
+                    let Some(cbox) = scissor_for_rect(
+                        xform,
+                        *radius,
+                        *radius,
+                        sw_px,
+                        layer.shadow,
+                        self.width,
+                        self.height,
+                    ) else {
+                        return;
+                    };
                     let mut u = self.base_uniform(1);
                     u.blend = blend_id;
                     pack_inv(&inv, px_scale, opacity, &mut u);
-                    u.geom0 = [
-                        *radius,
-                        *radius,
-                        *radius,
-                        stroke.map_or(0.0, |s| s.width * px_scale),
-                    ];
+                    u.geom0 = [*radius, *radius, *radius, sw_px];
+                    u.extra = cbox;
                     pack_fill(fill, &mut u);
                     if let Some(st) = stroke {
                         u.fill_meta[3] = 1.0;
@@ -750,16 +868,28 @@ impl GpuRenderer {
                     }
                     passes.push(u);
                 } else {
+                    let sw = stroke.map_or((*radius * 0.18).max(4.0), |s| s.width);
+                    let Some(rbox) = scissor_for_rect(
+                        xform,
+                        *radius + sw * 0.5,
+                        *radius + sw * 0.5,
+                        0.0,
+                        None,
+                        self.width,
+                        self.height,
+                    ) else {
+                        return;
+                    };
                     let mut u = self.base_uniform(2);
                     u.blend = blend_id;
                     pack_inv(&inv, px_scale, opacity, &mut u);
-                    let sw = stroke.map_or((*radius * 0.18).max(4.0), |s| s.width);
                     u.geom0 = [
                         *radius,
                         arc_start_deg.to_radians(),
                         arc_sweep_deg.clamp(-360.0, 360.0).to_radians(),
                         sw,
                     ];
+                    u.extra = rbox;
                     pack_fill(fill, &mut u);
                     if let Some(st) = stroke {
                         u.fill_meta[3] = 1.0;
@@ -803,17 +933,25 @@ impl GpuRenderer {
                 if let Some(img) = load_cached_image_rgba8(src)
                     && let Some(inv) = xform.inverse()
                 {
-                    let base0 = (overlay_arena.len() / 4) as f32;
-                    src.hash(overlay_hasher);
-                    (overlay_arena.len()).hash(overlay_hasher);
-                    overlay_arena.extend_from_slice(&img.rgba);
-                    let (u_scale, v_scale) = compute_fit_uv_scale(img.width, img.height, *w, *h, *fit);
+                    let base0 = (*overlay_total_bytes / 4) as f32;
+                    let mut sh = std::collections::hash_map::DefaultHasher::new();
+                    11u8.hash(&mut sh);
+                    src.hash(&mut sh);
+                    let sig = sh.finish();
+                    *overlay_total_bytes += img.rgba.len();
+                    let img_w = img.width;
+                    let img_h = img.height;
+                    overlay_chunks.push(OverlayChunk {
+                        sig,
+                        bytes: OverlayBytes::Image(img),
+                    });
+                    let (u_scale, v_scale) = compute_fit_uv_scale(img_w, img_h, *w, *h, *fit);
                     let mut u = self.base_uniform(26);
                     u.blend = blend_id;
                     pack_inv(&inv, xform.approx_scale(), opacity, &mut u);
                     u.geom0 = [*w * 0.5, *h * 0.5, radius.clamp(0.0, (*w * 0.5).min(*h * 0.5)), 0.0];
                     u.geom1 = [u_scale, v_scale, base0, 0.0];
-                    u.extra = [img.width as f32, img.height as f32, 0.0, 0.0];
+                    u.extra = [img_w as f32, img_h as f32, 0.0, 0.0];
                     passes.push(u);
                 }
             }
@@ -846,10 +984,18 @@ impl GpuRenderer {
                     if let Some(p0) = frames[idx0].to_str()
                         && let Some(img0) = load_cached_image_rgba8(p0)
                     {
-                        let base0 = (overlay_arena.len() / 4) as f32;
-                        p0.hash(overlay_hasher);
-                        overlay_arena.len().hash(overlay_hasher);
-                        overlay_arena.extend_from_slice(&img0.rgba);
+                        let base0 = (*overlay_total_bytes / 4) as f32;
+                        let mut sh0 = std::collections::hash_map::DefaultHasher::new();
+                        12u8.hash(&mut sh0);
+                        p0.hash(&mut sh0);
+                        let sig0 = sh0.finish();
+                        *overlay_total_bytes += img0.rgba.len();
+                        let img0_w = img0.width;
+                        let img0_h = img0.height;
+                        overlay_chunks.push(OverlayChunk {
+                            sig: sig0,
+                            bytes: OverlayBytes::Image(img0),
+                        });
                         let mut base1 = 0.0f32;
                         let mut has_b1 = 0.0f32;
                         let mut mix_f = 0.0f32;
@@ -858,18 +1004,24 @@ impl GpuRenderer {
                             && frac < 0.97
                             && let Some(p1) = frames[idx1].to_str()
                             && let Some(img1) = load_cached_image_rgba8(p1)
-                            && img1.width == img0.width
-                            && img1.height == img0.height
+                            && img1.width == img0_w
+                            && img1.height == img0_h
                         {
-                            base1 = (overlay_arena.len() / 4) as f32;
-                            p1.hash(overlay_hasher);
-                            overlay_arena.len().hash(overlay_hasher);
-                            overlay_arena.extend_from_slice(&img1.rgba);
+                            base1 = (*overlay_total_bytes / 4) as f32;
+                            let mut sh1 = std::collections::hash_map::DefaultHasher::new();
+                            12u8.hash(&mut sh1);
+                            p1.hash(&mut sh1);
+                            let sig1 = sh1.finish();
+                            *overlay_total_bytes += img1.rgba.len();
+                            overlay_chunks.push(OverlayChunk {
+                                sig: sig1,
+                                bytes: OverlayBytes::Image(img1),
+                            });
                             has_b1 = 1.0;
                             mix_f = frac;
                         }
                         let (u_scale, v_scale) =
-                            compute_fit_uv_scale(img0.width, img0.height, *w, *h, *fit);
+                            compute_fit_uv_scale(img0_w, img0_h, *w, *h, *fit);
                         let mut u = self.base_uniform(26);
                         u.blend = blend_id;
                         pack_inv(&inv, xform.approx_scale(), opacity, &mut u);
@@ -880,7 +1032,7 @@ impl GpuRenderer {
                             mix_f,
                         ];
                         u.geom1 = [u_scale, v_scale, base0, base1];
-                        u.extra = [img0.width as f32, img0.height as f32, has_b1, 0.0];
+                        u.extra = [img0_w as f32, img0_h as f32, has_b1, 0.0];
                         passes.push(u);
                     }
                 }
@@ -888,14 +1040,22 @@ impl GpuRenderer {
             _ => {
                 // Tight-bbox cached overlay rasterization (40x smaller than full 1080p!)
                 let cache_key = overlay_cache_key(ev, t);
-                let patch = if let Some(key) = cache_key
+                let patch = if let Some(p) = pre_patch {
+                    Some(p)
+                } else if let Some(key) = cache_key
                     && let Some(hit) = self.patch_cache.get(&key)
                 {
                     Some(hit.clone())
                 } else if let Some((ox, oy, w, h, rgba)) =
                     render_layer_tight_rgba8(ev, self.width, self.height, t)
                 {
-                    let p = CachedPatch { ox, oy, w, h, rgba };
+                    let p = CachedPatch {
+                        ox,
+                        oy,
+                        w,
+                        h,
+                        rgba: Arc::new(rgba),
+                    };
                     if let Some(key) = cache_key {
                         if self.patch_cache.len() > 256 {
                             self.patch_cache.clear();
@@ -908,15 +1068,21 @@ impl GpuRenderer {
                 };
 
                 if let Some(p) = patch {
-                    let base_u32_offset = (overlay_arena.len() / 4) as f32;
-                    if let Some(k) = cache_key {
-                        k.hash(overlay_hasher);
+                    let base_u32_offset = (*overlay_total_bytes / 4) as f32;
+                    let sig = if let Some(k) = cache_key {
+                        k
                     } else {
-                        // Force upload for continuously-animating chart layers
-                        t.to_bits().hash(overlay_hasher);
-                    }
-                    overlay_arena.len().hash(overlay_hasher);
-                    overlay_arena.extend_from_slice(&p.rgba);
+                        // Force fresh signature for continuously-animating chart layers
+                        let mut ch_h = std::collections::hash_map::DefaultHasher::new();
+                        ev.layer.id.hash(&mut ch_h);
+                        t.to_bits().hash(&mut ch_h);
+                        ch_h.finish()
+                    };
+                    *overlay_total_bytes += p.rgba.len();
+                    overlay_chunks.push(OverlayChunk {
+                        sig,
+                        bytes: OverlayBytes::Patch(p.rgba),
+                    });
                     let mut u = self.base_uniform(5);
                     u.blend = blend_id;
                     u.inv1[3] = 1.0;
@@ -1142,6 +1308,53 @@ fn create_frame_resources(
     )
 }
 
+fn needs_cpu_overlay_pass(layer: &kyne_core::Layer) -> bool {
+    match &layer.kind {
+        LayerKind::Group | LayerKind::Particles { .. } => false,
+        LayerKind::Rect { .. } | LayerKind::Circle { .. } | LayerKind::Line { .. } => {
+            layer.blur > 0.5
+        }
+        LayerKind::Image { .. } | LayerKind::Sequence { .. } => {
+            layer.blur > 0.5 || layer.shadow.is_some()
+        }
+        LayerKind::Text { .. } | LayerKind::Svg { .. } | LayerKind::Chart { .. } => true,
+    }
+}
+
+fn scissor_for_rect(
+    xform: Affine2D,
+    hw: f32,
+    hh: f32,
+    stroke_w_px: f32,
+    shadow: Option<Shadow>,
+    canvas_w: u32,
+    canvas_h: u32,
+) -> Option<[f32; 4]> {
+    let pad_shape = stroke_w_px * 0.5 + 3.0;
+    let (mut x0, mut y0, mut x1, mut y1) = xform.transform_aabb(-hw, -hh, hw, hh);
+    x0 -= pad_shape;
+    y0 -= pad_shape;
+    x1 += pad_shape;
+    y1 += pad_shape;
+    if let Some(sh) = shadow {
+        let sh_pad = sh.blur.max(1.0) * 2.5 + 4.0;
+        let (sx0, sy0, sx1, sy1) = xform.transform_aabb(-hw, -hh, hw, hh);
+        x0 = x0.min(sx0 + sh.dx - sh_pad);
+        y0 = y0.min(sy0 + sh.dy - sh_pad);
+        x1 = x1.max(sx1 + sh.dx + sh_pad);
+        y1 = y1.max(sy1 + sh.dy + sh_pad);
+    }
+    let ix0 = (x0.floor() as i32).max(0);
+    let iy0 = (y0.floor() as i32).max(0);
+    let ix1 = (x1.ceil() as i32).min(canvas_w as i32);
+    let iy1 = (y1.ceil() as i32).min(canvas_h as i32);
+    if ix1 <= ix0 || iy1 <= iy0 {
+        None
+    } else {
+        Some([ix0 as f32, iy0 as f32, (ix1 - ix0) as f32, (iy1 - iy0) as f32])
+    }
+}
+
 fn compute_fit_uv_scale(
     img_w: u32,
     img_h: u32,
@@ -1253,5 +1466,74 @@ mod tests {
             non_black > 5000,
             "expected vivid GPU output, got {non_black} lit px"
         );
+    }
+
+    #[test]
+    fn gpu_nv12_matches_cpu_bt709_within_tolerance() {
+        let scene = parse_scene(
+            r#"
+            canvas 320x180 @60 dur=0.5 bg=linear(45,#1E3A8A,#991B1B)
+            rect c1 x=100 y=90 w=110 h=80 r=16 fill=#22C55E stroke=#FFFFFF:2
+            circle c2 x=230 y=90 r=44 fill=#F59E0B
+            "#,
+        )
+        .unwrap();
+        let mut gpu = GpuRenderer::new(320, 180).expect("GPU available");
+        let rgba = gpu.render_frame_rgba8(&scene, 0).unwrap();
+        let mut nv12_frames = Vec::new();
+        gpu.render_frames_streaming_nv12(&scene, 1, |buf| {
+            nv12_frames.push(buf);
+            Ok(())
+        })
+        .unwrap();
+        let nv12 = &nv12_frames[0];
+        let w = 320usize;
+        let h = 180usize;
+        assert_eq!(nv12.len(), w * h * 3 / 2);
+
+        let mut max_y_diff = 0i32;
+        for y in 0..h {
+            for x in 0..w {
+                let p = (y * w + x) * 4;
+                let r = rgba[p] as f32;
+                let g = rgba[p + 1] as f32;
+                let b = rgba[p + 2] as f32;
+                let expected_y = (16.5 + 0.182_586 * r + 0.614_231 * g + 0.062_007 * b)
+                    .clamp(16.0, 235.0) as i32;
+                let got_y = nv12[y * w + x] as i32;
+                max_y_diff = max_y_diff.max((expected_y - got_y).abs());
+            }
+        }
+        let mut max_uv_diff = 0i32;
+        let uv_off = w * h;
+        for cy in 0..(h / 2) {
+            for cx in 0..(w / 2) {
+                let mut rs = 0.0f32;
+                let mut gs = 0.0f32;
+                let mut bs = 0.0f32;
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let p = ((cy * 2 + dy) * w + (cx * 2 + dx)) * 4;
+                        rs += rgba[p] as f32;
+                        gs += rgba[p + 1] as f32;
+                        bs += rgba[p + 2] as f32;
+                    }
+                }
+                rs *= 0.25;
+                gs *= 0.25;
+                bs *= 0.25;
+                let exp_cb = (128.5 - 0.100_644 * rs - 0.338_572 * gs + 0.439_216 * bs)
+                    .clamp(16.0, 240.0) as i32;
+                let exp_cr = (128.5 + 0.439_216 * rs - 0.398_942 * gs - 0.040_274 * bs)
+                    .clamp(16.0, 240.0) as i32;
+                let got_cb = nv12[uv_off + cy * w + cx * 2] as i32;
+                let got_cr = nv12[uv_off + cy * w + cx * 2 + 1] as i32;
+                max_uv_diff = max_uv_diff
+                    .max((exp_cb - got_cb).abs())
+                    .max((exp_cr - got_cr).abs());
+            }
+        }
+        assert!(max_y_diff <= 2, "Y plane diff too large: {max_y_diff}");
+        assert!(max_uv_diff <= 2, "UV plane diff too large: {max_uv_diff}");
     }
 }
