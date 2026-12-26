@@ -1,5 +1,6 @@
 pub mod color;
 pub mod dsl;
+pub mod motion;
 pub mod scene;
 pub mod spec;
 
@@ -8,6 +9,10 @@ pub use color::{
     srgb_to_linear, srgb_u8_to_linear,
 };
 pub use dsl::{ParseError, parse_scene, serialize_scene};
+pub use motion::{
+    Affine2D, EvaluatedFrame, EvaluatedLayer, eval_cubic_bezier, eval_easing,
+    eval_spring_analytical, evaluate_scene,
+};
 pub use scene::{
     AnimTrack, AudioSynthKind, AudioTrack, CameraConfig, CanvasConfig, ChartKind, ChartSeries,
     Easing, EnterExit, FitMode, GradeConfig, Layer, LayerKind, ParticlesConfig, Scene, Shadow,

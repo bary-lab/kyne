@@ -16,3 +16,18 @@
   - Binary Size (`release-lite` arm64): **`kyne-lite` = `637 KiB` (`652,688 B`)** (budget `<= 1.5 MB`).
 - **Next-Round Weaknesses to Eliminate (`v0.2.0`)**:
   - Layers are static — no animation evaluation yet. Need analytical closed-form Spring physics, exact Cubic Bézier solver, keyframe interpolation, `enter`/`exit` choreography, hierarchical parent-child 2D affine transforms, and camera rig transforms.
+
+---
+
+## `v0.2.0` — Analytical Spring Physics, Exact Cubic Bézier, Affine Hierarchy & Motion Blur
+- **Changes**:
+  - Implemented analytical closed-form damped harmonic oscillator (`eval_spring_analytical`, supporting underdamped/critically-damped/overdamped springs with zero integration drift).
+  - Implemented Newton-Raphson + bisection exact Cubic Bézier timing solver (`eval_cubic_bezier`) plus full easing suite (`OutExpo`, `OutBack`, `InOutSine`, etc.).
+  - Implemented cycle-safe hierarchical parent-child `Affine2D` transforms, camera rig (zoom/pan/rotation/harmonic micro-shake), animated grade tracks, and 1-line `enter`/`exit` choreography (`fade`, `slide_*`, `scale_pop`, `blur_in`).
+  - Upgraded CPU compositor to inverse-mapped rotated/scaled SDF shapes, frosted glassmorphism `backdrop_blur`, animated progress arcs, deterministic ambient bokeh `particles`, and shutter-angle multi-sample temporal motion blur.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **10/10 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Size (`release-lite` arm64): **`kyne-lite` = `654 KiB` (`669,552 B`)** (+16.5 KiB vs v0.1.0, budget `<= 1.5 MB`).
+- **Next-Round Weaknesses to Eliminate (`v0.3.0`)**:
+  - Text layers are parsed but not yet rendered! Need an exact analytical area-coverage vector rasterizer + `ttf-parser` variable-font & `.ttc` typography engine with crisp CJK+Latin optical mixed layout, kerning, word wrap, tabular numerals, and glyph bitmap LRU cache.
