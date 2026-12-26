@@ -229,3 +229,13 @@
   - `kyne eval examples/showcase_02_data_race.kyne`: **PASSED (0 issues)**.
   - Visual Inspection (`docs/assets/v13_showcase_02_sheet.png`, 6-frame 1080p sheet in `355 ms`): spotless tabular alignment, clean top live legend on area curve, butter-smooth rank overtaking from #2 to #1, zero text/pill overlap.
 - **Next-Round Plan (`v1.4.0`)**: Elevate Showcase 03 (`bary` 3D Cinema) with frosted obsidian opening-title slate over travertine wall, deeper cinema subtitle scrim, and frosted-glass luxury closing lockup.
+
+---
+
+## `v1.4.0` — Visual Polish Pass #4: Showcase 03 Cinema 3D Post-Compositing (`bary` × `kyne`)
+- **Changes**:
+  - Upgraded `examples/showcase_03_bary_cinema.kyne` with a smoked obsidian glass opening title slate (`#05070DC8` + warm amber border & accent rule) for crisp contrast over the travertine wall, deeper IMAX lower subtitle scrim (`#04050800 -> #040508EE`), and a luxury obsidian-wash + golden ambient flare closing lockup (`BARY × KYNE`).
+- **Verification**:
+  - `kyne eval examples/showcase_03_bary_cinema.kyne`: **PASSED (0 issues, 0.0 ms A/V drift)**.
+  - Visual Inspection (`docs/assets/v14_showcase_03_sheet.png`): luxury watch commercial grade across all 6 frames — crisp opening title slate, glowing rose-gold 2.4× anamorphic bloom, sharp bilingual cinema subtitles, dramatic obsidian & gold finale.
+- **Next-Round Plan (`v1.5.0`)**: Major GPU & pipeline performance engineering — quarter-resolution bloom & frosted glass backdrop blur (64× fewer blur ALU ops), direct `RGBA8 -> NV12` hardware encoding, and pipelined GPU-render + background VideoToolbox encoder thread to smash 1080p60 throughput!

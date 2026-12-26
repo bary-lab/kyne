@@ -1,41 +1,45 @@
-# Showcase 03: Cinema 3D Post-Compositing (bary-pro 3D Sequence + Anamorphic Bloom + Bilingual Subtitles)
+# Showcase 03 (v1.4 Polished): Cinema 3D Post-Compositing (bary-pro 3D Sequence + Anamorphic Bloom + Bilingual Subtitles)
 canvas 1920x1080 @60 dur=6.0 bg=#040508
-grade agx exp=1.06 contrast=1.08 sat=1.05 temp=0.06 vig=0.32 grain=0.012 chroma=0.0018 bloom=0.38:0.72:2.4 letterbox=2.39
+grade agx exp=1.06 contrast=1.08 sat=1.06 temp=0.07 vig=0.34 grain=0.010 chroma=0.0016 bloom=0.38:0.72:2.4 letterbox=2.39
 
-# Smooth cinema dolly push-in on top of bary-pro's 3D camera orbit
-anim cam.zoom 1.00 -> 1.08 t=0.0..6.0 ease=in_out_sine
+# Smooth cinema dolly push-in layered over bary-pro's 3D camera orbit
+anim cam.zoom 1.00 -> 1.07 t=0.0..6.0 ease=in_out_sine
 
-# Native bary-pro 38.6k-triangle photorealistic 3D Swiss Chronometer sequence (24 frames -> sub-frame blended 60fps!)
+# Native bary-pro 38.6k-triangle photorealistic 3D Swiss Chronometer sequence (sub-frame blended 60fps)
 seq chrono dir="examples/assets/bary_chronometer_seq" fps=4.0 loop=false speed=1.0 x=960 y=540 w=1920 h=1080 fit=cover
 
-# Subtle warm golden cinema atmosphere particles
-particles motes x=960 y=540 w=1920 h=1080 count=36 color=#FDE68A55 min_r=1.5 max_r=5.5 speed=16 seed=909 blend=screen
+# Warm golden cinema dust motes
+particles motes x=960 y=540 w=1920 h=1080 count=36 color=#FDE68A55 min_r=1.5 max_r=5.0 speed=15 seed=909 blend=screen
 
-# Bottom dark gradient scrim inside 2.39:1 active frame for effortless subtitle legibility
-rect scrim x=960 y=845 w=1920 h=260 r=0 fill=linear(90,#04050800,#040508CC)
+# Silky deep lower cinema scrim inside 2.39:1 active frame for IMAX subtitle contrast
+rect scrim x=960 y=840 w=1920 h=280 r=0 fill=linear(90,#04050800,#040508EE)
 
-# ==================== ACT 1: OPENING FILM TITLE (0.2s - 2.6s) ====================
-rect line_accent x=168 y=250 w=4 h=78 r=2 fill=#F59E0B t=0.25..2.65 enter=scale_pop:0.5 exit=fade:0.35
-text film_kicker "BARY 3D  ×  KYNE CINEMA PIPELINE" x=192 y=228 size=19 weight=600 fill=#FCD34D align=left tracking=3.2 mono=true t=0.30..2.65 enter=fade:0.55 exit=fade:0.35
-text film_title "CALIBRE IX · 瑞士陀飞轮" x=192 y=274 size=46 weight=700 fill=#FFFBEB align=left tracking=-0.5 shadow=0:4:16:#000000CC t=0.35..2.65 enter=slide_right:0.65 exit=fade:0.35
+# ==================== ACT 1: OPENING FILM TITLE SLATE (0.20s - 2.65s) ====================
+# Smoked obsidian glass slate guarantees razor-sharp contrast over the bright travertine wall
+rect title_slate x=435 y=254 w=610 h=116 r=18 fill=#05070DC8 stroke=#F59E0B48:1.3 shadow=0:16:40:#000000AA t=0.20..2.65 enter=fade:0.50 exit=fade:0.35
+rect line_accent x=156 y=254 w=4 h=72 r=2 fill=#F59E0B t=0.25..2.65 enter=scale_pop:0.45 exit=fade:0.35
+text film_kicker "BARY 3D  ×  KYNE CINEMA PIPELINE" x=180 y=229 size=17 weight=600 fill=#FCD34D align=left tracking=2.6 mono=true t=0.28..2.65 enter=fade:0.50 exit=fade:0.35
+text film_title "CALIBRE IX · 瑞士陀飞轮" x=180 y=274 size=44 weight=700 fill=#FFFBEB align=left tracking=-0.5 t=0.32..2.65 enter=slide_right:0.60 exit=fade:0.35
 
 # ==================== SEQUENCED BILINGUAL CINEMA SUBTITLES ====================
-# Subtitle 1 (0.6s - 2.9s)
-text sub1_zh "38,593 个精密三角面 · Bary Metal 路径追踪与神经降噪直出" x=960 y=835 size=34 weight=600 fill=#FEFCE8 shadow=0:3:12:#000000EE t=0.60..2.95 enter=fade:0.45 exit=fade:0.35
-text sub1_en "38,593 precision triangles · Path-traced in Bary & composited in Kyne" x=960 y=882 size=21 weight=400 fill=#CBD5E1 shadow=0:2:8:#000000EE t=0.68..2.95 enter=fade:0.45 exit=fade:0.35
+# Subtitle 1 (0.55s - 2.95s)
+text sub1_zh "38,593 个精密三角面 · Bary Metal 路径追踪与神经降噪直出" x=960 y=824 size=34 weight=600 fill=#FFFBEB shadow=0:3:12:#000000FF t=0.55..2.95 enter=fade:0.45 exit=fade:0.32
+text sub1_en "38,593 precision triangles · Path-traced in Bary & composited in Kyne" x=960 y=870 size=21 weight=400 fill=#CBD5E1 shadow=0:2:8:#000000FF t=0.62..2.95 enter=fade:0.45 exit=fade:0.32
 
-# Subtitle 2 (3.1s - 5.2s)
-text sub2_zh "原生 2.4x 变形镜头光晕 · AgX 胶片色彩科学 · 60fps 无缝插帧" x=960 y=835 size=34 weight=600 fill=#FEFCE8 shadow=0:3:12:#000000EE t=3.10..5.25 enter=fade:0.45 exit=fade:0.35
-text sub2_en "Anamorphic 2.4x lens bloom · AgX filmic grade · Seamless 60fps post" x=960 y=882 size=21 weight=400 fill=#CBD5E1 shadow=0:2:8:#000000EE t=3.18..5.25 enter=fade:0.45 exit=fade:0.35
+# Subtitle 2 (3.05s - 4.95s)
+text sub2_zh "原生 2.4x 变形镜头光晕 · AgX 胶片色彩科学 · 60fps 无缝插帧" x=960 y=824 size=34 weight=600 fill=#FFFBEB shadow=0:3:12:#000000FF t=3.05..4.95 enter=fade:0.45 exit=fade:0.32
+text sub2_en "Anamorphic 2.4x lens bloom · AgX filmic grade · Seamless 60fps post" x=960 y=870 size=21 weight=400 fill=#CBD5E1 shadow=0:2:8:#000000FF t=3.12..4.95 enter=fade:0.45 exit=fade:0.32
 
-# ==================== CLOSING END-CARD OVERLAY (5.0s - 6.0s) ====================
-rect end_wash x=960 y=540 w=1920 h=1080 r=0 fill=#040508B8 t=5.05..6.0 enter=fade:0.55
-text end_lock "BARY  ×  KYNE" x=960 y=515 size=72 weight=700 fill=linear(90,#FFFBEB,#F59E0B) tracking=8.0 t=5.15..6.0 enter=scale_pop:0.55
-text end_sub "Pure Rust 3D to Cinema Post · 纯 Rust 电影级全链路闭环" x=960 y=592 size=26 weight=500 fill=#E2E8F0 t=5.25..6.0 enter=fade:0.45
+# ==================== LUXURY CLOSING END-CARD (4.85s - 6.0s) ====================
+rect end_wash x=960 y=540 w=1920 h=1080 r=0 fill=#05070DE6 t=4.85..6.0 enter=fade:0.50
+circle end_flare x=960 y=520 r=460 fill=radial(#F59E0B38,#05070D00) blend=screen t=4.90..6.0 enter=fade:0.55
+text end_lock "BARY  ×  KYNE" x=960 y=498 size=78 weight=700 fill=linear(90,#FFFBEB,#F59E0B) tracking=9.0 t=4.95..6.0 enter=scale_pop:0.55
+rect end_rule x=960 y=566 w=220 h=2.5 r=1.2 fill=linear(0,#F59E0B00,#FCD34DFF,#F59E0B00) t=5.02..6.0 enter=fade:0.45
+text end_sub "Pure Rust 3D to Cinema Post  ·  纯 Rust 电影级全链路闭环" x=960 y=614 size=26 weight=500 fill=#E2E8F0 t=5.06..6.0 enter=fade:0.45
 
 # ==================== CINEMA SOUNDTRACK ====================
 audio pad synth=pad freq=98.0 t=0.0 dur=6.0 vol=-13db fade=0.5:0.8 lowpass=1100
 audio open_sub synth=sub_hit freq=52.0 t=0.25 vol=-5db
-audio swell synth=riser freq=140.0 t=3.4 dur=1.65 vol=-11db lowpass=1800
-audio finale_hit synth=sub_hit freq=48.0 t=5.12 vol=-4db
-audio finale_chime synth=chime freq=392.0 t=5.18 dur=0.82 vol=-10db
+audio swell synth=riser freq=140.0 t=3.3 dur=1.60 vol=-11db lowpass=1800
+audio finale_hit synth=sub_hit freq=48.0 t=4.92 vol=-4db
+audio finale_chime synth=chime freq=392.0 t=5.00 dur=0.95 vol=-10db
