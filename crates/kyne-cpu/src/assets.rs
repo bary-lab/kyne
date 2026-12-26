@@ -1,17 +1,85 @@
 use crate::framebuffer::FrameBuffer;
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
 
 static IMAGE_CACHE: OnceLock<RwLock<HashMap<String, Arc<FrameBuffer>>>> = OnceLock::new();
+static RAW_RGBA8_CACHE: OnceLock<RwLock<HashMap<String, Arc<RawImageRgba8>>>> = OnceLock::new();
 static SEQ_LIST_CACHE: OnceLock<RwLock<HashMap<String, Arc<Vec<PathBuf>>>>> = OnceLock::new();
+
+#[derive(Debug)]
+pub struct RawImageRgba8 {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
 
 fn img_cache() -> &'static RwLock<HashMap<String, Arc<FrameBuffer>>> {
     IMAGE_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+fn raw_cache() -> &'static RwLock<HashMap<String, Arc<RawImageRgba8>>> {
+    RAW_RGBA8_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
 fn seq_cache() -> &'static RwLock<HashMap<String, Arc<Vec<PathBuf>>>> {
     SEQ_LIST_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// Fast direct PNG -> sRGB RGBA8 cached loader for zero-overhead GPU image/sequence upload.
+pub fn load_cached_image_rgba8(path: &str) -> Option<Arc<RawImageRgba8>> {
+    if path.is_empty() {
+        return None;
+    }
+    if let Ok(cache) = raw_cache().read()
+        && let Some(img) = cache.get(path)
+    {
+        return Some(Arc::clone(img));
+    }
+    let file = File::open(path).ok()?;
+    let mut decoder = png::Decoder::new(BufReader::new(file));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let buf_size = reader.output_buffer_size()?;
+    let mut buf = vec![0u8; buf_size];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let bytes = &buf[..info.buffer_size()];
+    let w = info.width;
+    let h = info.height;
+    let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
+    match info.color_type {
+        png::ColorType::Rgba => rgba.extend_from_slice(bytes),
+        png::ColorType::Rgb => {
+            for c in bytes.as_chunks::<3>().0 {
+                rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for c in bytes.as_chunks::<2>().0 {
+                rgba.extend_from_slice(&[c[0], c[0], c[0], c[1]]);
+            }
+        }
+        png::ColorType::Grayscale => {
+            for &g in bytes {
+                rgba.extend_from_slice(&[g, g, g, 255]);
+            }
+        }
+        _ => return None,
+    }
+    let arc = Arc::new(RawImageRgba8 {
+        width: w,
+        height: h,
+        rgba,
+    });
+    if let Ok(mut cache) = raw_cache().write() {
+        if cache.len() > 256 {
+            cache.clear();
+        }
+        cache.insert(path.to_string(), Arc::clone(&arc));
+    }
+    Some(arc)
 }
 
 /// Load and cache a PNG image into linear-light premultiplied `FrameBuffer`.

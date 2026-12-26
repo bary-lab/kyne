@@ -1,9 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 use kyne_core::{
-    Affine2D, BlendMode, EvaluatedLayer, Fill, GradeConfig, LayerKind, Scene, ToneMap,
+    Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, GradeConfig, LayerKind, Scene, ToneMap,
     TransitionKind, evaluate_scene,
 };
-use kyne_cpu::{FrameBuffer, compositor::render_layer_tight_rgba8};
+use kyne_cpu::{
+    FrameBuffer, compositor::render_layer_tight_rgba8, list_sequence_frames,
+    load_cached_image_rgba8,
+};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
@@ -573,6 +576,92 @@ impl GpuRenderer {
                 u.stroke_col = [c.r, c.g, c.b, c.a];
                 passes.push(u);
             }
+            LayerKind::Image {
+                src,
+                w,
+                h,
+                radius,
+                fit,
+            } if layer.blur <= 0.5 && layer.shadow.is_none() => {
+                if let Some(img) = load_cached_image_rgba8(src)
+                    && let Some(inv) = xform.inverse()
+                {
+                    let base0 = (overlay_arena.len() / 4) as f32;
+                    overlay_arena.extend_from_slice(&img.rgba);
+                    let (u_scale, v_scale) = compute_fit_uv_scale(img.width, img.height, *w, *h, *fit);
+                    let mut u = self.base_uniform(26);
+                    u.blend = blend_id;
+                    pack_inv(&inv, xform.approx_scale(), opacity, &mut u);
+                    u.geom0 = [*w * 0.5, *h * 0.5, radius.clamp(0.0, (*w * 0.5).min(*h * 0.5)), 0.0];
+                    u.geom1 = [u_scale, v_scale, base0, 0.0];
+                    u.extra = [img.width as f32, img.height as f32, 0.0, 0.0];
+                    passes.push(u);
+                }
+            }
+            LayerKind::Sequence {
+                dir,
+                pattern,
+                fps,
+                loop_seq,
+                speed,
+                w,
+                h,
+                radius,
+                fit,
+            } if layer.blur <= 0.5 && layer.shadow.is_none() => {
+                let frames = list_sequence_frames(dir, pattern.as_deref());
+                if !frames.is_empty()
+                    && let Some(inv) = xform.inverse()
+                {
+                    let local_t = (t - layer.start).max(0.0) * speed.max(0.01);
+                    let exact_pos = local_t * fps.max(1.0);
+                    let base_idx = exact_pos.floor() as usize;
+                    let frac = exact_pos - exact_pos.floor();
+                    let n = frames.len();
+                    let idx0 = if *loop_seq { base_idx % n } else { base_idx.min(n - 1) };
+                    let idx1 = if *loop_seq {
+                        (base_idx + 1) % n
+                    } else {
+                        (base_idx + 1).min(n - 1)
+                    };
+                    if let Some(p0) = frames[idx0].to_str()
+                        && let Some(img0) = load_cached_image_rgba8(p0)
+                    {
+                        let base0 = (overlay_arena.len() / 4) as f32;
+                        overlay_arena.extend_from_slice(&img0.rgba);
+                        let mut base1 = 0.0f32;
+                        let mut has_b1 = 0.0f32;
+                        let mut mix_f = 0.0f32;
+                        if idx0 != idx1
+                            && frac > 0.03
+                            && frac < 0.97
+                            && let Some(p1) = frames[idx1].to_str()
+                            && let Some(img1) = load_cached_image_rgba8(p1)
+                            && img1.width == img0.width
+                            && img1.height == img0.height
+                        {
+                            base1 = (overlay_arena.len() / 4) as f32;
+                            overlay_arena.extend_from_slice(&img1.rgba);
+                            has_b1 = 1.0;
+                            mix_f = frac;
+                        }
+                        let (u_scale, v_scale) =
+                            compute_fit_uv_scale(img0.width, img0.height, *w, *h, *fit);
+                        let mut u = self.base_uniform(26);
+                        u.blend = blend_id;
+                        pack_inv(&inv, xform.approx_scale(), opacity, &mut u);
+                        u.geom0 = [
+                            *w * 0.5,
+                            *h * 0.5,
+                            radius.clamp(0.0, (*w * 0.5).min(*h * 0.5)),
+                            mix_f,
+                        ];
+                        u.geom1 = [u_scale, v_scale, base0, base1];
+                        u.extra = [img0.width as f32, img0.height as f32, has_b1, 0.0];
+                        passes.push(u);
+                    }
+                }
+            }
             _ => {
                 // Tight-bbox cached overlay rasterization (40x smaller than full 1080p!)
                 let cache_key = overlay_cache_key(ev, t);
@@ -805,6 +894,34 @@ fn create_frame_resources(
     });
 
     (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_buf, bind_group)
+}
+
+fn compute_fit_uv_scale(
+    img_w: u32,
+    img_h: u32,
+    box_w: f32,
+    box_h: f32,
+    fit: FitMode,
+) -> (f32, f32) {
+    let img_aspect = img_w.max(1) as f32 / img_h.max(1) as f32;
+    let box_aspect = box_w.max(1.0) / box_h.max(1.0);
+    match fit {
+        FitMode::Stretch => (1.0, 1.0),
+        FitMode::Cover => {
+            if img_aspect > box_aspect {
+                (box_aspect / img_aspect, 1.0)
+            } else {
+                (1.0, img_aspect / box_aspect)
+            }
+        }
+        FitMode::Contain => {
+            if img_aspect > box_aspect {
+                (1.0, img_aspect / box_aspect)
+            } else {
+                (box_aspect / img_aspect, 1.0)
+            }
+        }
+    }
 }
 
 fn pack_inv(inv: &Affine2D, px_scale: f32, opacity: f32, u: &mut GpuUniforms) {

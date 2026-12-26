@@ -258,3 +258,20 @@
   - Visual Inspection (`docs/assets/v15_showcase_01_sheet.png`): quarter-res VisionOS glass frost and bloom look even smoother and creamier than full-res.
 - **Next-Round Weaknesses to Eliminate (`v1.6.0`)**:
   - Showcase 03 (`LayerKind::Sequence`) fell back to single-threaded CPU bilinear upscaling (`5.1 fps`). Move `Image` and `Sequence` bilinear affine compositing + sub-frame blending **100% onto Metal GPU (`mode == 26u`)** to unlock a `15×–25×` speedup on 3D cinema compositing!
+
+---
+
+## `v1.6.0` — GPU-Native Bilinear Image/Sequence Shader (`11.1×` Faster 3D Cinema) & Fast Chart Fills
+- **Changes**:
+  - Added GPU-native bilinear affine Image & dual-frame sub-frame-blended Sequence compute kernel (`mode == 26u` in `shader.wgsl`) backed by direct cached PNG→sRGB RGBA8 decoding (`load_cached_image_rgba8`).
+  - Added fast interior-skip axis-aligned scanline path in `kyne-cpu::compositor::draw_rounded_rect_xform` speeding up bar-chart fills.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy`: **23/23 passed, 0 warnings**.
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `952 KiB` (`975,216 B`)**, **`kyne` = `2.32 MiB` (`2,427,664 B`)**.
+  - **Full 360-frame 1080p60 MP4 Throughput**:
+    - Showcase 01 (Apple/Linear Launch): **`5.89 s` (`61.1 fps`)**.
+    - Showcase 02 (Dynamic Data Race): **`9.62 s` (`37.4 fps`)** (down from `11.48 s`).
+    - Showcase 03 (`bary` 3D Cinema): **`6.44 s` (`55.9 fps`)** — **`11.1×` faster** than `v1.5.0` (`71.29 s`)!
+  - Visual Inspection (`docs/assets/v16_showcase_03_sheet.png`): pixel-identical cinema AgX + 2.4× anamorphic bloom + bilingual subtitles + `bary` 3D orbit.
+- **Next-Round Weaknesses to Eliminate (`v1.7.0`)**:
+  - Synchronous per-frame `device.poll(Wait)` drains the Metal GPU queue between consecutive frames, and Showcase 03 re-uploads the same 3.68 MB source PNGs across sub-frames. Implement **double-buffered GPU readback + dedicated persistent GPU sequence frame cache** to push 1080p60 throughput past **100+ fps**!

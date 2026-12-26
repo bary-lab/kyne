@@ -605,6 +605,27 @@ fn draw_rounded_rect_xform(
 
     for py in y0..=y1 {
         let fpy = py as f32 + 0.5;
+        let is_simple_axis = inv.b.abs() < 1e-6 && inv.c.abs() < 1e-6 && stroke_lin.is_none();
+        if is_simple_axis {
+            let ly = inv.d * fpy + inv.ty;
+            let v = ((ly + hh) * inv_h).clamp(0.0, 1.0);
+            let inner_y = ly.abs() <= hh - r - 1.0;
+            for px in x0..=x1 {
+                let lx = inv.a * (px as f32 + 0.5) + inv.tx;
+                let fill_cov = if inner_y && lx.abs() <= hw - r - 1.0 {
+                    opacity
+                } else {
+                    let d = sd_rounded_box(lx, ly, hw, hh, r) * px_scale;
+                    (0.5 - d).clamp(0.0, 1.0) * opacity
+                };
+                if fill_cov > 1e-4 {
+                    let u = ((lx + hw) * inv_w).clamp(0.0, 1.0);
+                    let col = fill.sample_uv(u, v).scale_alpha(fill_cov);
+                    fb.blend_pixel(px, py, col, blend);
+                }
+            }
+            continue;
+        }
         for px in x0..=x1 {
             let (lx, ly) = inv.transform_point(px as f32 + 0.5, fpy);
             let d = sd_rounded_box(lx, ly, hw, hh, r) * px_scale;

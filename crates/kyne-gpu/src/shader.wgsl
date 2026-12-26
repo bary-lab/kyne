@@ -229,6 +229,22 @@ fn sample_q_c(uv: vec2<f32>, qw: u32, qh: u32) -> vec4<f32> {
     return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
 }
 
+fn sample_overlay_bilinear(base_off: u32, sw: u32, sh: u32, uv: vec2<f32>) -> vec4<f32> {
+    let fx = clamp(uv.x * f32(sw) - 0.5, 0.0, f32(sw - 1u));
+    let fy = clamp(uv.y * f32(sh) - 0.5, 0.0, f32(sh - 1u));
+    let x0 = u32(floor(fx));
+    let y0 = u32(floor(fy));
+    let x1 = min(x0 + 1u, sw - 1u);
+    let y1 = min(y0 + 1u, sh - 1u);
+    let tx = fx - f32(x0);
+    let ty = fy - f32(y0);
+    let c00 = unpack_srgb_premul(overlay_rgba[base_off + y0 * sw + x0]);
+    let c10 = unpack_srgb_premul(overlay_rgba[base_off + y0 * sw + x1]);
+    let c01 = unpack_srgb_premul(overlay_rgba[base_off + y1 * sw + x0]);
+    let c11 = unpack_srgb_premul(overlay_rgba[base_off + y1 * sw + x1]);
+    return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+}
+
 @compute @workgroup_size(16, 16, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Quarter-resolution fast passes (modes 22..25) run on qw x qh grid (16x fewer threads!)
@@ -813,6 +829,50 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (cov > 1e-3) {
             let blurred = sample_q_c(uv, qw, qh);
             fb_a[idx] = mix(fb_a[idx], blurred, cov);
+        }
+        return;
+    }
+
+    if (u.mode == 26u) {
+        // GPU-Native Bilinear Affine Image / Blended 3D Sequence Layer!
+        // geom0 = (hw, hh, radius, mix_frac), geom1 = (u_scale, v_scale, base_off_0, base_off_1)
+        // extra = (src_w, src_h, has_blend_img1, 0)
+        let hw = u.geom0.x;
+        let hh = u.geom0.y;
+        let r = u.geom0.z;
+        let mix_f = u.geom0.w;
+        let px_scale = u.inv1.z;
+        let opacity = u.inv1.w;
+        let lp = inv_xform(px);
+        var cov = 0.0;
+        if (r > 0.01) {
+            let d = sd_rounded_box(lp, vec2<f32>(hw, hh), r) * px_scale;
+            cov = clamp(0.5 - d, 0.0, 1.0);
+        } else if (abs(lp.x) <= hw && abs(lp.y) <= hh) {
+            cov = 1.0;
+        }
+        if (cov <= 1e-4) {
+            return;
+        }
+        let nu = (lp.x + hw) / max(hw * 2.0, 1.0);
+        let nv = (lp.y + hh) / max(hh * 2.0, 1.0);
+        let su = (nu - 0.5) * u.geom1.x + 0.5;
+        let sv = (nv - 0.5) * u.geom1.y + 0.5;
+        if (su < 0.0 || su > 1.0 || sv < 0.0 || sv > 1.0) {
+            return;
+        }
+        let sw = max(u32(u.extra.x), 1u);
+        let sh = max(u32(u.extra.y), 1u);
+        let base0 = u32(u.geom1.z);
+        var col = sample_overlay_bilinear(base0, sw, sh, vec2<f32>(su, sv));
+        if (u.extra.z > 0.5 && mix_f > 0.001) {
+            let base1 = u32(u.geom1.w);
+            let col1 = sample_overlay_bilinear(base1, sw, sh, vec2<f32>(su, sv));
+            col = mix(col, col1, mix_f);
+        }
+        col = col * (cov * opacity);
+        if (col.a > 1e-5) {
+            fb_a[idx] = blend_over(col, fb_a[idx], u.blend);
         }
         return;
     }
