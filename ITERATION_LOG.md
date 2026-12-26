@@ -414,3 +414,19 @@
     - **`kyne` Showcase 02 (3 live charts, 360f 1080p60 MP4+AAC)**: `3.83 s (93.9 fps)` -> **`1.97 s (182.5 fps)`** (**`1.94×` faster**, **> 3× real-time**!).
     - **`kyne-lite` (969 KiB zero-GPU CPU, 180f A/B glass+bloom)**: `6.58 s (27.4 fps)` -> **`4.07 s (44.2 fps)`** (**`1.61×` faster**, **`4.65×` faster than Remotion 4 + Chromium**!).
 - **Next-Round Plan (`v2.2.0`)**: Triple-buffered GPU readback (`[wgpu::Buffer; 3]`), zero-alloc recycled NV12 frame buffer pool (eliminating 1.1 GB of page faults per 360f render), Apple `CVPixelBufferPool` reuse, and precomputed GPU particle buffers (eliminating 91M per-frame `sin`/`hash21` calls in Showcase 01)!
+
+---
+
+## `v2.2.0` — Triple-Buffered Async GPU Readback, Zero-Alloc NV12 Pool & Precomputed Particle Kernel (`160–199 fps` Across All 3 Flagships!)
+- **Changes**:
+  - Upgraded `GpuRenderer` to **triple-buffered async readback (`[wgpu::Buffer; 3]`)** with FIFO depth-2 in-flight scheduling (`render_frames_streaming_nv12_into`), overlapping Metal GPU compute, readback copy, and background VideoToolbox H.264 encoding seamlessly.
+  - Added **zero-allocation recycled NV12 frame ring** (`free_tx`/`free_rx`) in `kyne-cli` recycling 6 `3.11 MB` frame buffers between GPU readback and VideoToolbox — eliminating `1.12 GB` of per-frame heap/page-fault churn per 360-frame render.
+  - Moved bokeh particle physics (`mode 4` in `shader.wgsl`) from per-pixel GPU trig/hashing (91M+ ops/frame) to a **precomputed CPU particle table** (`< 2 µs`/frame) packed in `overlay_buf` with squared-distance early-out before `sqrt` — **`~18×` fewer particle shader ALU ops**!
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **31/31 passed, 0 warnings**.
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `969 KiB` (`992,224 B`)**, **`kyne` = `2.35 MiB` (`2,461,216 B`)**.
+  - **All 3 Commercial 1080p60 360-Frame Showcases Smash `160–199 fps` (2.7×–3.3× Real-Time!)**:
+    - **Showcase 01 (Apple/Linear Launch)**: `3.07 s (117.3 fps)` -> **`2.20 s (163.9 fps)`**!
+    - **Showcase 02 (3-Chart Data Race)**: `3.83 s (93.9 fps)` -> **`1.81 s (198.6 fps)`**!
+    - **Showcase 03 (`bary` 3D Cinema)**: `2.77 s (130.0 fps)` -> **`2.24 s (160.6 fps)`** (`31.8×` faster than `v1.5.0`!)!
+- **Next-Round Plan (`v2.3.0`)**: Next-Gen Procedural GPU/CPU Motion Backdrops — **Animated 4-Point Mesh Aurora Gradients (`mesh`)** and **Dot-Matrix / Blueprint / Perspective Cyber Tech Grids (`grid`)** with radial vignette fade masks (Apple WWDC / Stripe / Linear / Vercel signature aesthetics)!

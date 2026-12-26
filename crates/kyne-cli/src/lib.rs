@@ -182,8 +182,10 @@ pub fn render_scene_to_path(
             let use_nv12 = enc.supports_direct_nv12()
                 && scene.canvas.width.is_multiple_of(4)
                 && scene.canvas.height.is_multiple_of(2);
-            // Pipeline Metal GPU rendering & VideoToolbox HW encoding concurrently!
+            // Pipeline triple-buffered Metal GPU rendering & VideoToolbox HW encoding concurrently
+            // using a zero-alloc recycled frame buffer ring (eliminates 1+ GB of page faults!).
             let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+            let (free_tx, free_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(6);
             let enc_handle = std::thread::spawn(move || -> Result<(), String> {
                 while let Ok(buf) = rx.recv() {
                     if use_nv12 {
@@ -191,14 +193,20 @@ pub fn render_scene_to_path(
                     } else {
                         enc.push_rgba8_frame(&buf)?;
                     }
+                    let _ = free_tx.try_send(buf);
                 }
                 enc.finish()
             });
             if use_nv12 {
-                gpu.render_frames_streaming_nv12(scene, total, |nv12| {
-                    tx.send(nv12)
-                        .map_err(|_| "encoder channel closed".to_string())
-                })?;
+                gpu.render_frames_streaming_nv12_into(
+                    scene,
+                    total,
+                    |len| free_rx.try_recv().unwrap_or_else(|_| vec![0u8; len]),
+                    |nv12| {
+                        tx.send(nv12)
+                            .map_err(|_| "encoder channel closed".to_string())
+                    },
+                )?;
             } else {
                 gpu.render_frames_streaming(scene, total, |rgba| {
                     tx.send(rgba)

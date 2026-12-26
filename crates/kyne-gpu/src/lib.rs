@@ -7,7 +7,7 @@ use kyne_cpu::{
     FrameBuffer, RawImageRgba8, compositor::render_layer_tight_rgba8, list_sequence_frames,
     load_cached_image_rgba8,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -57,6 +57,7 @@ struct CachedPatch {
 enum OverlayBytes {
     Image(Arc<RawImageRgba8>),
     Patch(Arc<Vec<u8>>),
+    Raw(Vec<u8>),
 }
 
 impl OverlayBytes {
@@ -64,6 +65,7 @@ impl OverlayBytes {
         match self {
             Self::Image(img) => &img.rgba,
             Self::Patch(buf) => buf,
+            Self::Raw(buf) => buf,
         }
     }
 }
@@ -87,7 +89,7 @@ pub struct GpuRenderer {
     overlay_buf: wgpu::Buffer,
     overlay_capacity_bytes: usize,
     out_rgba8: wgpu::Buffer,
-    readback_bufs: [wgpu::Buffer; 2],
+    readback_bufs: [wgpu::Buffer; 3],
     bind_group: wgpu::BindGroup,
     adapter_name: String,
     patch_cache: HashMap<u64, CachedPatch>,
@@ -241,15 +243,17 @@ impl GpuRenderer {
         self.last_overlay_chunks.clear();
     }
 
-    /// Stream an entire sequence directly as GPU-packed BT.709 NV12 frames (`3.11 MB` at 1080p —
-    /// 2.67x less readback bandwidth & 0.0 ms CPU color conversion!).
-    pub fn render_frames_streaming_nv12<F>(
+    /// Stream an entire sequence directly as GPU-packed BT.709 NV12 frames (`3.11 MB` at 1080p)
+    /// using triple-buffered async GPU readback and caller-supplied recycled buffers (zero page faults!).
+    pub fn render_frames_streaming_nv12_into<A, F>(
         &mut self,
         scene: &Scene,
         total_frames: u32,
+        mut acquire_buf: A,
         mut on_frame: F,
     ) -> Result<(), String>
     where
+        A: FnMut(usize) -> Vec<u8>,
         F: FnMut(Vec<u8>) -> Result<(), String>,
     {
         if total_frames == 0 {
@@ -257,26 +261,20 @@ impl GpuRenderer {
         }
         self.ensure_size(scene.canvas.width, scene.canvas.height);
         let nv12_bytes = ((self.width as u64) * (self.height as u64) * 3) / 2;
+        let nv12_len = nv12_bytes as usize;
 
         struct PendingReadback {
             slot: usize,
             sub: wgpu::SubmissionIndex,
             rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
         }
-        let mut pending: Option<PendingReadback> = None;
+        let mut queue_pending: VecDeque<PendingReadback> = VecDeque::with_capacity(3);
 
         for fi in 0..total_frames {
-            let slot = (fi as usize) & 1;
-            let sub = self.submit_frame_to_slot(scene, fi, slot, true);
-
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.readback_bufs[slot]
-                .slice(0..nv12_bytes)
-                .map_async(wgpu::MapMode::Read, move |res| {
-                    let _ = tx.send(res);
-                });
-
-            if let Some(prev) = pending.take() {
+            // Drain oldest slot once 2 frames are already in flight so slot `(fi % 3)` is guaranteed unmapped
+            if queue_pending.len() >= 2
+                && let Some(prev) = queue_pending.pop_front()
+            {
                 let _ = self.device.poll(wgpu::PollType::Wait {
                     submission_index: Some(prev.sub),
                     timeout: None,
@@ -285,21 +283,31 @@ impl GpuRenderer {
                     .recv()
                     .map_err(|e| format!("gpu map recv: {e}"))?
                     .map_err(|e| format!("gpu map err: {e}"))?;
-                let bytes = {
+                let mut buf = acquire_buf(nv12_len);
+                buf.resize(nv12_len, 0);
+                {
                     let view = self.readback_bufs[prev.slot]
                         .slice(0..nv12_bytes)
                         .get_mapped_range()
                         .map_err(|e| format!("gpu mapped range: {e}"))?;
-                    view.to_vec()
-                };
+                    buf.copy_from_slice(&view);
+                }
                 self.readback_bufs[prev.slot].unmap();
-                on_frame(bytes)?;
+                on_frame(buf)?;
             }
 
-            pending = Some(PendingReadback { slot, sub, rx });
+            let slot = (fi as usize) % 3;
+            let sub = self.submit_frame_to_slot(scene, fi, slot, true);
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.readback_bufs[slot]
+                .slice(0..nv12_bytes)
+                .map_async(wgpu::MapMode::Read, move |res| {
+                    let _ = tx.send(res);
+                });
+            queue_pending.push_back(PendingReadback { slot, sub, rx });
         }
 
-        if let Some(last) = pending {
+        while let Some(last) = queue_pending.pop_front() {
             let _ = self.device.poll(wgpu::PollType::Wait {
                 submission_index: Some(last.sub),
                 timeout: None,
@@ -308,18 +316,33 @@ impl GpuRenderer {
                 .recv()
                 .map_err(|e| format!("gpu map recv: {e}"))?
                 .map_err(|e| format!("gpu map err: {e}"))?;
-            let bytes = {
+            let mut buf = acquire_buf(nv12_len);
+            buf.resize(nv12_len, 0);
+            {
                 let view = self.readback_bufs[last.slot]
                     .slice(0..nv12_bytes)
                     .get_mapped_range()
                     .map_err(|e| format!("gpu mapped range: {e}"))?;
-                view.to_vec()
-            };
+                buf.copy_from_slice(&view);
+            }
             self.readback_bufs[last.slot].unmap();
-            on_frame(bytes)?;
+            on_frame(buf)?;
         }
 
         Ok(())
+    }
+
+    /// Stream an entire sequence directly as GPU-packed BT.709 NV12 frames.
+    pub fn render_frames_streaming_nv12<F>(
+        &mut self,
+        scene: &Scene,
+        total_frames: u32,
+        on_frame: F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(Vec<u8>) -> Result<(), String>,
+    {
+        self.render_frames_streaming_nv12_into(scene, total_frames, |n| vec![0u8; n], on_frame)
     }
 
     /// Stream an entire sequence of frames using double-buffered async GPU readback.
@@ -914,11 +937,46 @@ impl GpuRenderer {
             }
             LayerKind::Particles { w, h, config } => {
                 let Some(inv) = xform.inverse() else { return };
+                let count = config.count.min(256) as usize;
+                let seed = (config.seed % 10_000) as f32;
+                let pw = *w;
+                let ph = *h;
+                let hw = pw * 0.5;
+                let hh = ph * 0.5;
+                let mut table = Vec::with_capacity(count * 16);
+                for i in 0..count {
+                    let fi = i as f32;
+                    let u0 = gpu_hash21(fi * 1.13 + seed, 17.3);
+                    let v0 = gpu_hash21(fi * 2.41 + seed, 53.7);
+                    let rf = gpu_hash21(fi * 3.77 + seed, 91.1);
+                    let ph_ang = gpu_hash21(fi * 5.19 + seed, 11.9) * std::f32::consts::TAU;
+                    let spd = 0.4 + gpu_hash21(fi * 7.03 + seed, 29.3) * 1.2;
+                    let rad = config.min_radius + (config.max_radius - config.min_radius) * rf;
+                    let raw_y = v0 * ph - t * config.speed * spd;
+                    let dy_pos = raw_y - (raw_y / ph.max(1.0)).floor() * ph - hh;
+                    let dx_pos = u0 * pw - hw + (t * 0.8 + ph_ang).sin() * (12.0 + rad * 1.5);
+                    let pulse = (0.55 + 0.45 * (t * 1.6 + ph_ang).sin()) * opacity;
+                    let inv_r = 1.0 / rad.max(0.5);
+                    table.extend_from_slice(&dx_pos.to_le_bytes());
+                    table.extend_from_slice(&dy_pos.to_le_bytes());
+                    table.extend_from_slice(&inv_r.to_le_bytes());
+                    table.extend_from_slice(&pulse.to_le_bytes());
+                }
+                let base_off = (*overlay_total_bytes / 4) as f32;
+                let mut sh = std::collections::hash_map::DefaultHasher::new();
+                14u8.hash(&mut sh);
+                ev.layer.id.hash(&mut sh);
+                t.to_bits().hash(&mut sh);
+                opacity.to_bits().hash(&mut sh);
+                *overlay_total_bytes += table.len();
+                overlay_chunks.push(OverlayChunk {
+                    sig: sh.finish(),
+                    bytes: OverlayBytes::Raw(table),
+                });
                 let mut u = self.base_uniform(4);
                 u.blend = blend_id;
                 pack_inv(&inv, xform.approx_scale(), opacity, &mut u);
-                u.geom0 = [*w, *h, config.count as f32, (config.seed % 10_000) as f32];
-                u.geom1 = [config.min_radius, config.max_radius, config.speed, t];
+                u.geom0 = [pw, ph, count as f32, base_off];
                 let c = config.color.to_linear();
                 u.stroke_col = [c.r, c.g, c.b, c.a];
                 passes.push(u);
@@ -1210,7 +1268,7 @@ fn create_frame_resources(
     wgpu::Buffer,
     wgpu::Buffer,
     wgpu::Buffer,
-    [wgpu::Buffer; 2],
+    [wgpu::Buffer; 3],
     wgpu::BindGroup,
 ) {
     let px = (width.max(1) as u64) * (height.max(1) as u64);
@@ -1256,6 +1314,12 @@ fn create_frame_resources(
         }),
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("kyne-readback-1"),
+            size: rgba8_bytes,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        }),
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("kyne-readback-2"),
             size: rgba8_bytes,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
@@ -1306,6 +1370,23 @@ fn create_frame_resources(
         readback_bufs,
         bind_group,
     )
+}
+
+#[inline]
+fn gpu_hash21(x: f32, y: f32) -> f32 {
+    let mut px = (x * 123.34).fract();
+    let mut py = (y * 456.21).fract();
+    if px < 0.0 {
+        px += 1.0;
+    }
+    if py < 0.0 {
+        py += 1.0;
+    }
+    let d = px * (py + 45.32) + py * (px + 45.32);
+    px += d;
+    py += d;
+    let r = (px * py).fract();
+    if r < 0.0 { r + 1.0 } else { r }
 }
 
 fn needs_cpu_overlay_pass(layer: &kyne_core::Layer) -> bool {
