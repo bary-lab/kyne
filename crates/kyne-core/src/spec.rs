@@ -27,6 +27,7 @@ STROKE: `#HEX:WIDTH`.
 - `particles ID w=PX h=PX [count=48] [color=#HEX] [min_r=2] [max_r=10] [speed=28] [seed=42]`
 - `grid ID style=dots|lines|perspective w=PX h=PX [spacing=48] [thickness=1.5] [color=#HEX] [fade=0.8] [scroll_x=0] [scroll_y=0]`
 - `mesh ID w=PX h=PX colors=#C1,#C2,#C3,#C4 [speed=0.6] [scale=1.0] [seed=1]`
+- `audio_viz ID style=bars|wave|ring w=PX h=PX [bars=32] [fill=FILL] [mirror=true] [gain=1.5]`
 - `group ID` (children set `parent=ID`)
 
 ## Animation, Transitions & Audio

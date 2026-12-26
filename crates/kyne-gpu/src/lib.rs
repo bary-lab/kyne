@@ -4,8 +4,8 @@ use kyne_core::{
     Shadow, ToneMap, TransitionKind, evaluate_scene,
 };
 use kyne_cpu::{
-    FrameBuffer, RawImageRgba8, compositor::render_layer_tight_rgba8, list_sequence_frames,
-    load_cached_image_rgba8,
+    FrameBuffer, RawImageRgba8, compositor::render_layer_tight_rgba8_with_audio,
+    list_sequence_frames, load_cached_image_rgba8,
 };
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -722,24 +722,36 @@ impl GpuRenderer {
             }
         }
 
+        let scene_audio = if eval
+            .layers
+            .iter()
+            .any(|ev| matches!(ev.layer.kind, LayerKind::AudioViz { .. }))
+        {
+            Some(kyne_audio::mix_scene_audio_cached(scene))
+        } else {
+            None
+        };
+
         let mut pre_rasterized: HashMap<usize, CachedPatch> = HashMap::new();
         if pending_cpu.len() >= 2 {
             let cw = self.width;
             let ch = self.height;
+            let audio_ref = scene_audio.as_deref();
             let rendered: Vec<(usize, Option<CachedPatch>)> = std::thread::scope(|s| {
                 let handles: Vec<_> = pending_cpu
                     .iter()
                     .map(|&(idx, ev)| {
                         s.spawn(move || {
-                            let patch = render_layer_tight_rgba8(ev, cw, ch, t).map(
-                                |(ox, oy, w, h, rgba)| CachedPatch {
-                                    ox,
-                                    oy,
-                                    w,
-                                    h,
-                                    rgba: Arc::new(rgba),
-                                },
-                            );
+                            let patch =
+                                render_layer_tight_rgba8_with_audio(ev, cw, ch, t, audio_ref).map(
+                                    |(ox, oy, w, h, rgba)| CachedPatch {
+                                        ox,
+                                        oy,
+                                        w,
+                                        h,
+                                        rgba: Arc::new(rgba),
+                                    },
+                                );
                             (idx, patch)
                         })
                     })
@@ -767,10 +779,19 @@ impl GpuRenderer {
                 continue;
             }
             let pre = pre_rasterized.remove(&idx);
-            self.record_layer(ev, t, passes, overlay_chunks, overlay_total_bytes, pre);
+            self.record_layer(
+                ev,
+                t,
+                passes,
+                overlay_chunks,
+                overlay_total_bytes,
+                pre,
+                scene_audio.as_deref(),
+            );
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record_layer(
         &mut self,
         ev: &EvaluatedLayer,
@@ -779,6 +800,7 @@ impl GpuRenderer {
         overlay_chunks: &mut Vec<OverlayChunk>,
         overlay_total_bytes: &mut usize,
         pre_patch: Option<CachedPatch>,
+        scene_audio: Option<&kyne_audio::AudioBuffer>,
     ) {
         let layer = &ev.layer;
         let xform = ev.world_transform;
@@ -1152,7 +1174,7 @@ impl GpuRenderer {
                 {
                     Some(hit.clone())
                 } else if let Some((ox, oy, w, h, rgba)) =
-                    render_layer_tight_rgba8(ev, self.width, self.height, t)
+                    render_layer_tight_rgba8_with_audio(ev, self.width, self.height, t, scene_audio)
                 {
                     let p = CachedPatch {
                         ox,
@@ -1465,7 +1487,10 @@ fn needs_cpu_overlay_pass(layer: &kyne_core::Layer) -> bool {
         LayerKind::Image { .. } | LayerKind::Sequence { .. } => {
             layer.blur > 0.5 || layer.shadow.is_some()
         }
-        LayerKind::Text { .. } | LayerKind::Svg { .. } | LayerKind::Chart { .. } => true,
+        LayerKind::Text { .. }
+        | LayerKind::Svg { .. }
+        | LayerKind::Chart { .. }
+        | LayerKind::AudioViz { .. } => true,
     }
 }
 

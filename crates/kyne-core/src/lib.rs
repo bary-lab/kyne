@@ -14,8 +14,9 @@ pub use motion::{
     eval_spring_analytical, evaluate_scene,
 };
 pub use scene::{
-    AnimTrack, AudioSynthKind, AudioTrack, CameraConfig, CanvasConfig, ChartKind, ChartSeries,
-    Easing, EnterExit, FitMode, GradeConfig, GridStyle, Layer, LayerKind, ParticlesConfig, Scene,
-    Shadow, Stroke, TextAlign, TextStagger, ToneMap, Transform2D, Transition, TransitionKind,
+    AnimTrack, AudioSynthKind, AudioTrack, AudioVizStyle, CameraConfig, CanvasConfig, ChartKind,
+    ChartSeries, Easing, EnterExit, FitMode, GradeConfig, GridStyle, Layer, LayerKind,
+    ParticlesConfig, Scene, Shadow, Stroke, TextAlign, TextStagger, ToneMap, Transform2D,
+    Transition, TransitionKind,
 };
 pub use spec::KYNE_SPEC;

@@ -1,8 +1,8 @@
 use crate::color::{BlendMode, Fill, Rgba8};
 use crate::scene::{
-    AnimTrack, AudioSynthKind, AudioTrack, ChartKind, ChartSeries, Easing, EnterExit, FitMode,
-    GridStyle, Layer, LayerKind, ParticlesConfig, Scene, Shadow, Stroke, TextAlign, TextStagger,
-    ToneMap, Transition, TransitionKind,
+    AnimTrack, AudioSynthKind, AudioTrack, AudioVizStyle, ChartKind, ChartSeries, Easing,
+    EnterExit, FitMode, GridStyle, Layer, LayerKind, ParticlesConfig, Scene, Shadow, Stroke,
+    TextAlign, TextStagger, ToneMap, Transition, TransitionKind,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -80,6 +80,9 @@ pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
             "particles" => scene.layers.push(parse_particles(&tokens[1..], line_no)?),
             "grid" => scene.layers.push(parse_grid(&tokens[1..], line_no)?),
             "mesh" => scene.layers.push(parse_mesh(&tokens[1..], line_no)?),
+            "audio_viz" | "spectrum" | "waveform" => {
+                scene.layers.push(parse_audio_viz(&tokens[1..], line_no)?)
+            }
             "group" => scene.layers.push(parse_group(&tokens[1..], line_no)?),
             "anim" => scene.animations.push(parse_anim(&tokens[1..], line_no)?),
             "trans" => scene.transitions.push(parse_trans(&tokens[1..], line_no)?),
@@ -1122,6 +1125,59 @@ fn parse_mesh(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
             speed,
             scale,
             seed,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_audio_viz(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("audio_viz");
+    let style = match kv
+        .get("style")
+        .or_else(|| kv.get("type"))
+        .copied()
+        .unwrap_or("bars")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "wave" | "waveform" | "osc" => AudioVizStyle::Wave,
+        "ring" | "circle" | "radial" => AudioVizStyle::Ring,
+        _ => AudioVizStyle::Bars,
+    };
+    let w = f32_kv(&kv, "w", 720.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 180.0).map_err(|message| ParseError { line, message })?;
+    let bars = kv
+        .get("bars")
+        .or_else(|| kv.get("count"))
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(32)
+        .clamp(4, 128);
+    let fill = kv
+        .get("fill")
+        .or_else(|| kv.get("color"))
+        .and_then(|v| Fill::parse(v))
+        .unwrap_or_else(|| {
+            Fill::parse("linear(0,#6366F1,#38BDF8,#34D399)")
+                .unwrap_or_else(|| Fill::solid(Rgba8::new(56, 189, 248, 255)))
+        });
+    let mirror = kv
+        .get("mirror")
+        .is_none_or(|v| *v != "false" && *v != "0");
+    let gain = f32_kv(&kv, "gain", 1.5)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.1, 8.0);
+    let mut layer = Layer::new(
+        id,
+        LayerKind::AudioViz {
+            style,
+            w,
+            h,
+            bars,
+            fill,
+            mirror,
+            gain,
         },
     );
     apply_common_layer_attrs(&mut layer, &kv, line)?;

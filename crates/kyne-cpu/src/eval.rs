@@ -594,7 +594,8 @@ fn scale_scene_for_probe(scene: &mut Scene, s: f32) {
             | LayerKind::Sequence { w, h, .. }
             | LayerKind::Chart { w, h, .. }
             | LayerKind::Particles { w, h, .. }
-            | LayerKind::MeshGradient { w, h, .. } => {
+            | LayerKind::MeshGradient { w, h, .. }
+            | LayerKind::AudioViz { w, h, .. } => {
                 *w *= s;
                 *h *= s;
             }

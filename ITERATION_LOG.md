@@ -466,3 +466,15 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **31/31 passed, 0 warnings** (`KYNE_SPEC` `< 1,000` tokens verified).
   - Visual Inspection (`read_file` on 6-frame `v25_trim_paths.png`, rendered in `135.4 ms`): glowing fiber-optic circuit packet racing across blueprint grid + progressive hexagon & rotating star draw-ons with glowing tips.
 - **Next-Round Plan (`v2.6.0`)**: **Real-Time Audio-Reactive FFT Spectrum & Waveform Visualizer (`audio_viz`: `bars` / `wave` / `ring`)** powered by a zero-dependency pure-Rust Radix-2 Cooley-Tukey FFT inside `kyne-audio` analyzing the scene's actual 48 kHz audio mix!
+
+---
+
+## `v2.6.0` — Real-Time Audio-Reactive FFT Spectrum & Waveform Visualizer (`audio_viz`: `bars` | `wave` | `ring`)
+- **Changes**:
+  - Built zero-dependency 1024-point Hann-windowed **Radix-2 Cooley-Tukey FFT** (`spectrum_bands_at` with musical `55 Hz–4.2 kHz` log-binning + pink-noise tilt + 3-tap smoothing, and `waveform_at`) + scene audio cache (`mix_scene_audio_cached`) inside `kyne-audio`.
+  - Added `LayerKind::AudioViz` (`audio_viz` / `spectrum` / `waveform` directives) supporting 3 broadcast styles: mirrored gradient equalizer `bars`, dual-pass glowing oscilloscope `wave`, and symmetric 360° radial pulse `ring`.
+  - Added `fft_detects_active_audio_energy_and_bands` unit test in `kyne-audio`.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **32/32 passed, 0 warnings** (`KYNE_SPEC` `< 1,000` tokens verified).
+  - Visual Inspection (`read_file` on `v26_audio_viz.png`, rendered in `106.1 ms`): caught & fixed right-side high-frequency roll-off with perceptual pink-noise tilt and symmetric 360° radial ring mirroring.
+- **Next-Round Plan (`v2.7.0`)**: **Multi-Format Pro Codec & Delivery Suite** — native Apple VideoToolbox **HEVC / H.265 (`hvc1`/`hvcC`)** hardware encoding (`--codec h264|hevc`), **zero-dependency pure-Rust Animated GIF89a exporter** (`-o preview.gif` with median/6×7×6 palette + Floyd-Steinberg dither + LZW!), and **PNG Frame Sequence export** (`-o frames/f_%04d.png`)!

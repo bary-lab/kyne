@@ -35,6 +35,87 @@ impl AudioBuffer {
         self.samples.len() / 2
     }
 
+    /// Analyze `num_bands` log-spaced frequency spectrum energies (`50 Hz..12 kHz`) at `t_sec`
+    /// using a pure-Rust zero-dependency 1024-point Hann-windowed Radix-2 Cooley-Tukey FFT.
+    pub fn spectrum_bands_at(&self, t_sec: f32, num_bands: usize, gain: f32) -> Vec<f32> {
+        const N: usize = 1024;
+        let bands = num_bands.clamp(4, 128);
+        let frames = self.frame_count();
+        if frames == 0 {
+            return vec![0.05; bands];
+        }
+        let center = (t_sec.max(0.0) * self.sample_rate as f32).round() as usize;
+        let start = center.saturating_sub(N / 2);
+
+        let mut re = [0.0f32; N];
+        let mut im = [0.0f32; N];
+        for (i, slot) in re.iter_mut().enumerate() {
+            let fi = start + i;
+            let mono = if fi < frames {
+                0.5 * (self.samples[fi * 2] + self.samples[fi * 2 + 1])
+            } else {
+                0.0
+            };
+            let hann = 0.5 * (1.0 - (TAU * i as f32 / (N - 1) as f32).cos());
+            *slot = mono * hann;
+        }
+        radix2_fft(&mut re, &mut im);
+
+        let sr = self.sample_rate.max(8000) as f32;
+        let f_min = 55.0f32;
+        let f_max = (sr * 0.12).min(4_200.0);
+        let log_ratio = (f_max / f_min).ln();
+        let mut out = vec![0.0f32; bands];
+        for (b, slot) in out.iter_mut().enumerate() {
+            let u0 = b as f32 / bands as f32;
+            let u1 = (b + 1) as f32 / bands as f32;
+            let hz0 = f_min * (log_ratio * u0).exp();
+            let hz1 = f_min * (log_ratio * u1).exp();
+            let k0 = ((hz0 * N as f32 / sr).floor() as usize).clamp(1, N / 2 - 1);
+            let k1 = ((hz1 * N as f32 / sr).ceil() as usize).clamp(k0 + 1, N / 2);
+            let mut sum = 0.0f32;
+            for k in k0..k1 {
+                sum += re[k].hypot(im[k]);
+            }
+            let avg = sum / (k1 - k0).max(1) as f32;
+            // Pink-noise perceptual tilt + log-compression matching broadcast visualizers
+            let tilt = 1.0 + u0 * 2.6;
+            let norm = ((avg * gain * tilt * 0.09).ln_1p() * 0.62).clamp(0.06, 1.0);
+            *slot = norm;
+        }
+        // Subtle 3-tap smoothing for silky visual dancing
+        if bands >= 3 {
+            let prev = out.clone();
+            for i in 1..(bands - 1) {
+                out[i] = prev[i - 1] * 0.18 + prev[i] * 0.64 + prev[i + 1] * 0.18;
+            }
+        }
+        out
+    }
+
+    /// Sample `num_points` time-domain waveform points (`[-1..1]`) over a 28ms window around `t_sec`.
+    pub fn waveform_at(&self, t_sec: f32, num_points: usize, gain: f32) -> Vec<f32> {
+        let pts = num_points.clamp(8, 256);
+        let frames = self.frame_count();
+        if frames == 0 {
+            return vec![0.0; pts];
+        }
+        let win_samples = ((self.sample_rate as f32 * 0.028) as usize).max(pts);
+        let center = (t_sec.max(0.0) * self.sample_rate as f32).round() as usize;
+        let start = center.saturating_sub(win_samples / 2);
+        let mut out = Vec::with_capacity(pts);
+        for i in 0..pts {
+            let fi = start + (i * win_samples) / pts;
+            let mono = if fi < frames {
+                0.5 * (self.samples[fi * 2] + self.samples[fi * 2 + 1])
+            } else {
+                0.0
+            };
+            out.push((mono * gain).clamp(-1.0, 1.0));
+        }
+        out
+    }
+
     pub fn duration_sec(&self) -> f32 {
         self.frame_count() as f32 / self.sample_rate.max(1) as f32
     }
@@ -518,6 +599,88 @@ fn run_biquad_stereo(samples: &mut [f32], b0: f32, b1: f32, b2: f32, a1: f32, a2
     }
 }
 
+/// In-place Radix-2 Cooley-Tukey FFT (`re.len()` must be power of two).
+fn radix2_fft(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2usize;
+    while len <= n {
+        let ang = -TAU / len as f32;
+        let (wlen_im, wlen_re) = ang.sin_cos();
+        let half = len >> 1;
+        let mut i = 0;
+        while i < n {
+            let mut wr = 1.0f32;
+            let mut wi = 0.0f32;
+            for k in 0..half {
+                let u_re = re[i + k];
+                let u_im = im[i + k];
+                let v_re = re[i + k + half] * wr - im[i + k + half] * wi;
+                let v_im = re[i + k + half] * wi + im[i + k + half] * wr;
+                re[i + k] = u_re + v_re;
+                im[i + k] = u_im + v_im;
+                re[i + k + half] = u_re - v_re;
+                im[i + k + half] = u_im - v_im;
+                let next_wr = wr * wlen_re - wi * wlen_im;
+                wi = wr * wlen_im + wi * wlen_re;
+                wr = next_wr;
+            }
+            i += len;
+        }
+        len <<= 1;
+    }
+}
+
+/// Cached scene audio mixer so 60fps audio-reactive visualizers mix audio ONCE per scene.
+pub fn mix_scene_audio_cached(scene: &Scene) -> std::sync::Arc<AudioBuffer> {
+    use std::collections::HashMap;
+    use std::hash::{Hash, Hasher};
+    use std::sync::{Arc, OnceLock, RwLock};
+    static AUDIO_CACHE: OnceLock<RwLock<HashMap<u64, Arc<AudioBuffer>>>> = OnceLock::new();
+
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    scene.canvas.duration.to_bits().hash(&mut h);
+    for a in &scene.audio {
+        a.id.hash(&mut h);
+        a.src.hash(&mut h);
+        a.synth.map(|s| s as u8).hash(&mut h);
+        a.start.to_bits().hash(&mut h);
+        a.duration.map(f32::to_bits).hash(&mut h);
+        a.freq.to_bits().hash(&mut h);
+        a.volume_db.to_bits().hash(&mut h);
+        a.pan.to_bits().hash(&mut h);
+        a.fade_in.to_bits().hash(&mut h);
+        a.fade_out.to_bits().hash(&mut h);
+    }
+    let key = h.finish();
+    let cache = AUDIO_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(guard) = cache.read()
+        && let Some(hit) = guard.get(&key)
+    {
+        return Arc::clone(hit);
+    }
+    let mixed = Arc::new(mix_scene_audio(scene));
+    if let Ok(mut guard) = cache.write() {
+        if guard.len() > 16 {
+            guard.clear();
+        }
+        guard.insert(key, Arc::clone(&mixed));
+    }
+    mixed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -552,5 +715,24 @@ mod tests {
         let _ = std::fs::remove_file(&tmp);
         assert_eq!(loaded.frame_count(), buf.frame_count());
         assert!(!loaded.analyze().is_silent);
+    }
+
+    #[test]
+    fn fft_detects_active_audio_energy_and_bands() {
+        let scene = parse_scene(
+            r#"
+            canvas 640x360 @60 dur=1.5
+            audio bass synth=pulse freq=110 t=0 dur=1.5 vol=-4db
+            audio bell synth=chime freq=880 t=0.4 dur=0.8 vol=-4db
+            "#,
+        )
+        .unwrap();
+        let buf = mix_scene_audio_cached(&scene);
+        let bands = buf.spectrum_bands_at(0.5, 24, 1.8);
+        assert_eq!(bands.len(), 24);
+        assert!(bands.iter().any(|&v| v > 0.35), "expected strong FFT bands: {bands:?}");
+        let wave = buf.waveform_at(0.5, 32, 1.5);
+        assert_eq!(wave.len(), 32);
+        assert!(wave.iter().any(|&v| v.abs() > 0.1));
     }
 }

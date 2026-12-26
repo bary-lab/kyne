@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 kyne-core.workspace = true
+kyne-audio.workspace = true
 kyne-cpu.workspace = true
 bytemuck.workspace = true
 pollster.workspace = true

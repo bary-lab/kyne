@@ -2,9 +2,10 @@ use crate::assets::{list_sequence_frames, load_cached_image};
 use crate::charts::draw_chart_layer;
 use crate::framebuffer::{FrameBuffer, blur_framebuffer};
 use crate::post::{apply_cpu_post_grade, apply_cpu_transitions};
+use kyne_audio::{AudioBuffer, mix_scene_audio_cached};
 use kyne_core::{
-    Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, GridStyle, LayerKind, LinearRgba, Rgba8,
-    Scene, Shadow, Stroke, TextStagger, evaluate_scene,
+    Affine2D, AudioVizStyle, BlendMode, EvaluatedLayer, Fill, FitMode, GridStyle, LayerKind,
+    LinearRgba, Rgba8, Scene, Shadow, Stroke, TextStagger, evaluate_scene,
 };
 use kyne_vector::{
     CoverageMask, FillRule, TextStyle, layout_text, parse_svg_source, rasterize_path,
@@ -50,13 +51,22 @@ pub fn render_frame_at_time(scene: &Scene, t: f32) -> FrameBuffer {
     let eval = evaluate_scene(scene, t);
     let mut fb = FrameBuffer::new(scene.canvas.width, scene.canvas.height);
     fb.fill_background(&scene.canvas.background);
+    let scene_audio = if eval
+        .layers
+        .iter()
+        .any(|ev| matches!(ev.layer.kind, LayerKind::AudioViz { .. }))
+    {
+        Some(mix_scene_audio_cached(scene))
+    } else {
+        None
+    };
 
     for ev_layer in &eval.layers {
         if !ev_layer.layer.is_visible_at(t, scene.canvas.duration) || ev_layer.world_opacity <= 1e-4
         {
             continue;
         }
-        render_evaluated_layer(&mut fb, ev_layer, t);
+        render_evaluated_layer(&mut fb, ev_layer, t, scene_audio.as_deref());
     }
 
     fb
@@ -127,7 +137,7 @@ pub fn render_frames_rgba8_parallel(scene: &Scene, frame_indices: &[u32]) -> Vec
 }
 
 pub fn render_single_layer_into(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
-    render_evaluated_layer(fb, ev, t);
+    render_evaluated_layer(fb, ev, t, None);
 }
 
 /// Rasterize a single layer into a tight clipped bounding patch `(ox, oy, w, h, rgba8)` for
@@ -137,6 +147,16 @@ pub fn render_layer_tight_rgba8(
     canvas_w: u32,
     canvas_h: u32,
     t: f32,
+) -> Option<(i32, i32, u32, u32, Vec<u8>)> {
+    render_layer_tight_rgba8_with_audio(ev, canvas_w, canvas_h, t, None)
+}
+
+pub fn render_layer_tight_rgba8_with_audio(
+    ev: &EvaluatedLayer,
+    canvas_w: u32,
+    canvas_h: u32,
+    t: f32,
+    scene_audio: Option<&AudioBuffer>,
 ) -> Option<(i32, i32, u32, u32, Vec<u8>)> {
     let bounds = estimate_layer_screen_bounds(ev, canvas_w, canvas_h)?;
     let (x0, y0, x1, y1) = bounds;
@@ -149,7 +169,7 @@ pub fn render_layer_tight_rgba8(
     shifted_ev.world_transform =
         Affine2D::translate(-(x0 as f32), -(y0 as f32)).concat(ev.world_transform);
     let mut patch = FrameBuffer::new(w, h);
-    render_evaluated_layer(&mut patch, &shifted_ev, t);
+    render_evaluated_layer(&mut patch, &shifted_ev, t, scene_audio);
     Some((x0, y0, w, h, patch.to_rgba8_bytes()))
 }
 
@@ -209,6 +229,7 @@ fn estimate_layer_screen_bounds(
         | LayerKind::Image { w, h, .. }
         | LayerKind::Sequence { w, h, .. }
         | LayerKind::Chart { w, h, .. }
+        | LayerKind::AudioViz { w, h, .. }
         | LayerKind::Rect { w, h, .. } => (-*w * 0.5, -*h * 0.5, *w * 0.5, *h * 0.5),
         LayerKind::Circle { radius, .. } => (-*radius, -*radius, *radius, *radius),
         _ => return Some((0, 0, canvas_w as i32, canvas_h as i32)),
@@ -228,7 +249,12 @@ fn estimate_layer_screen_bounds(
     }
 }
 
-fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
+fn render_evaluated_layer(
+    fb: &mut FrameBuffer,
+    ev: &EvaluatedLayer,
+    t: f32,
+    scene_audio: Option<&AudioBuffer>,
+) {
     let layer = &ev.layer;
     let xform = ev.world_transform;
     let opacity = ev.world_opacity;
@@ -542,6 +568,180 @@ fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
                 opacity,
                 layer.blend,
             );
+        }
+        LayerKind::AudioViz {
+            style,
+            w,
+            h,
+            bars,
+            fill,
+            mirror,
+            gain,
+        } => {
+            draw_audio_viz_layer(
+                fb,
+                xform,
+                *style,
+                *w,
+                *h,
+                *bars,
+                fill,
+                *mirror,
+                *gain,
+                t,
+                scene_audio,
+                opacity,
+                layer.blend,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_audio_viz_layer(
+    fb: &mut FrameBuffer,
+    xform: Affine2D,
+    style: AudioVizStyle,
+    w: f32,
+    h: f32,
+    bars: u32,
+    fill: &Fill,
+    mirror: bool,
+    gain: f32,
+    t: f32,
+    scene_audio: Option<&AudioBuffer>,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    if w <= 8.0 || h <= 8.0 || opacity <= 1e-4 {
+        return;
+    }
+    let scale = xform.approx_scale();
+    let sw = w * scale;
+    let sh = h * scale;
+    let (cx, cy) = xform.transform_point(0.0, 0.0);
+    let n = (bars as usize).clamp(4, 128);
+
+    match style {
+        AudioVizStyle::Bars => {
+            let energies = match scene_audio {
+                Some(buf) => buf.spectrum_bands_at(t, n, gain),
+                None => (0..n)
+                    .map(|i| {
+                        let u = i as f32 / n as f32;
+                        (0.25 + 0.55 * (t * 5.0 + u * 6.0).sin().abs()).clamp(0.08, 1.0)
+                    })
+                    .collect(),
+            };
+            let left = cx - sw * 0.5;
+            let slot_w = sw / n as f32;
+            let bar_w = (slot_w * 0.62).max(2.0);
+            let bar_r = (bar_w * 0.5).min(12.0);
+            for (i, &e) in energies.iter().enumerate() {
+                let u = (i as f32 + 0.5) / n as f32;
+                let col_lin = fill.sample_uv(u, 0.5);
+                let col_srgb = col_lin.to_srgb_u8();
+                let bar_fill = Fill::solid(col_srgb);
+                let bx = left + (i as f32 + 0.5) * slot_w;
+                let bh = (e * sh * 0.92).max(bar_w);
+                let by = if mirror { cy } else { cy + sh * 0.5 - bh * 0.5 };
+                draw_rounded_rect_direct(fb, bx, by, bar_w, bh, bar_r, &bar_fill, None, opacity, blend);
+            }
+        }
+        AudioVizStyle::Wave => {
+            let pts = match scene_audio {
+                Some(buf) => buf.waveform_at(t, n.max(32), gain),
+                None => (0..n.max(32))
+                    .map(|i| {
+                        let u = i as f32 / n.max(32) as f32;
+                        (u * std::f32::consts::TAU * 3.0 + t * 8.0).sin() * 0.5
+                    })
+                    .collect(),
+            };
+            let left = cx - sw * 0.5;
+            let step = sw / (pts.len().saturating_sub(1).max(1)) as f32;
+            let amp = sh * 0.44;
+            for i in 0..(pts.len().saturating_sub(1)) {
+                let u = i as f32 / pts.len().max(1) as f32;
+                let col = fill.sample_uv(u, 0.5).to_srgb_u8();
+                let x0 = left + i as f32 * step;
+                let y0 = cy - pts[i] * amp;
+                let x1 = left + (i + 1) as f32 * step;
+                let y1 = cy - pts[i + 1] * amp;
+                // Soft wide halo + crisp core stroke
+                let halo_col = Rgba8::new(col.r, col.g, col.b, (col.a as f32 * 0.28) as u8);
+                draw_line(
+                    fb,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    Stroke {
+                        color: halo_col,
+                        width: (10.0 * scale).max(4.0),
+                    },
+                    opacity,
+                    BlendMode::Screen,
+                );
+                draw_line(
+                    fb,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    Stroke {
+                        color: col,
+                        width: (3.2 * scale).max(1.5),
+                    },
+                    opacity,
+                    blend,
+                );
+            }
+        }
+        AudioVizStyle::Ring => {
+            let half_n = (n / 2).max(4);
+            let half_e = match scene_audio {
+                Some(buf) => buf.spectrum_bands_at(t, half_n, gain),
+                None => (0..half_n)
+                    .map(|i| 0.25 + 0.55 * (t * 4.5 + i as f32 * 0.4).sin().abs())
+                    .collect(),
+            };
+            // Mirror symmetrically around 360° circle for balanced Apple Music / Siri radial halo
+            let energies: Vec<f32> = (0..n)
+                .map(|i| {
+                    let idx = if i < half_n {
+                        i
+                    } else {
+                        (n - 1 - i).min(half_n - 1)
+                    };
+                    half_e[idx]
+                })
+                .collect();
+            let base_r = sw.min(sh) * 0.28;
+            let max_ext = sw.min(sh) * 0.20;
+            let stroke_w = ((std::f32::consts::TAU * base_r / n as f32) * 0.52).clamp(2.5, 14.0);
+            for (i, &e) in energies.iter().enumerate() {
+                let u = i as f32 / n as f32;
+                let ang = -std::f32::consts::FRAC_PI_2 + u * std::f32::consts::TAU;
+                let (sa, ca) = ang.sin_cos();
+                let ext = (e * max_ext).max(4.0);
+                let r0 = if mirror { base_r - ext * 0.35 } else { base_r };
+                let r1 = base_r + ext;
+                let col = fill.sample_uv(u, 0.5).to_srgb_u8();
+                draw_line(
+                    fb,
+                    cx + ca * r0,
+                    cy + sa * r0,
+                    cx + ca * r1,
+                    cy + sa * r1,
+                    Stroke {
+                        color: col,
+                        width: stroke_w,
+                    },
+                    opacity,
+                    blend,
+                );
+            }
         }
     }
 }

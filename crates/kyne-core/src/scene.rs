@@ -252,6 +252,15 @@ pub enum TextStagger {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum AudioVizStyle {
+    #[default]
+    Bars,
+    Wave,
+    Ring,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GridStyle {
     #[default]
     Dots,
@@ -368,6 +377,15 @@ pub enum LayerKind {
         speed: f32,
         scale: f32,
         seed: f32,
+    },
+    AudioViz {
+        style: AudioVizStyle,
+        w: f32,
+        h: f32,
+        bars: u32,
+        fill: Fill,
+        mirror: bool,
+        gain: f32,
     },
 }
 
