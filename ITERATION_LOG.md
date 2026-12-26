@@ -59,3 +59,17 @@
   - Binary Size (`release-lite` arm64): **`kyne-lite` = `800 KiB` (`819,440 B`)** (budget `<= 1.5 MB`).
 - **Next-Round Weaknesses to Eliminate (`v0.5.0`)**:
   - No audio mixing or synthesis yet. Need multi-track 48kHz stereo DSP engine (`kyne-audio`), procedural motion-design sound effects (`sub_hit`, `whoosh`, `chime`, `click`, `pad`, `pulse`, `riser`, `arp`), WAV read/write, Biquad EQ filters, soft limiter, and RMS/peak/silence/sync metering.
+
+---
+
+## `v0.5.0` — Multi-Track 48kHz Stereo Audio DSP & Procedural Sound Synthesizer
+- **Changes**:
+  - Built complete 48 kHz stereo `f32` audio engine (`kyne-audio`) with exact video-frame-locked duration alignment.
+  - Implemented 8 studio procedural motion-design synths (`sub_hit`, `whoosh`, `chime`, `click`, `pad`, `pulse`, `riser`, `arp`), external RIFF WAV reader (16-bit PCM & 32-bit float with linear resampling), constant-power panning, cosine fade envelopes, Biquad lowpass/highpass EQ filters, and broadcast soft-knee master limiter.
+  - Added `AudioBuffer::analyze` metrics (`rms_dbfs`, `peak_dbfs`, `clipped_samples`, `is_silent`) and WAV export (`kyne-lite render script.kyne -o out.wav`).
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **17/17 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Size (`release-lite` arm64): **`kyne-lite` = `817 KiB` (`836,192 B`)** (budget `<= 1.5 MB`).
+- **Next-Round Weaknesses to Eliminate (`v0.6.0`)**:
+  - Cannot yet output standalone `.mp4` video+audio files. Need a pure-Rust ISO-BMFF FastStart MP4 muxer paired with native macOS VideoToolbox H.264 + AudioToolbox AAC C FFI (zero external dependencies/binaries!) plus an optional `--encoder ffmpeg` fallback.

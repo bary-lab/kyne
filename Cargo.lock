@@ -57,12 +57,16 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "kyne-audio"
-version = "0.4.0"
+version = "0.5.0"
+dependencies = [
+ "kyne-core",
+]
 
 [[package]]
 name = "kyne-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
+ "kyne-audio",
  "kyne-core",
  "kyne-cpu",
  "serde_json",
@@ -70,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "kyne-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -78,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "kyne-cpu"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "kyne-core",
  "kyne-vector",
@@ -87,11 +91,11 @@ dependencies = [
 
 [[package]]
 name = "kyne-encode"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "kyne-vector"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "kyne-core",
  "ttf-parser",

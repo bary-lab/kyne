@@ -1,18 +1,30 @@
-//! Multi-track 48kHz stereo audio DSP mixer and procedural sound synthesizer.
-//! Expanded progressively in v0.5.0.
+use kyne_core::{AudioSynthKind, AudioTrack, Scene};
+use std::f32::consts::{FRAC_PI_2, TAU};
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::Path;
 
 pub const DEFAULT_SAMPLE_RATE: u32 = 48_000;
 
 #[derive(Debug, Clone)]
 pub struct AudioBuffer {
     pub sample_rate: u32,
-    /// Interleaved stereo samples `[L0, R0, L1, R1, ...]`.
+    /// Interleaved stereo samples `[L0, R0, L1, R1, ...]` in `[-1.0, 1.0]`.
     pub samples: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AudioMetrics {
+    pub duration_sec: f32,
+    pub rms_dbfs: f32,
+    pub peak_dbfs: f32,
+    pub clipped_samples: usize,
+    pub is_silent: bool,
 }
 
 impl AudioBuffer {
     pub fn silence(sample_rate: u32, duration_sec: f32) -> Self {
-        let frames = (sample_rate as f32 * duration_sec.max(0.0)).round() as usize;
+        let frames = (sample_rate as f64 * duration_sec.max(0.0) as f64).round() as usize;
         Self {
             sample_rate,
             samples: vec![0.0; frames * 2],
@@ -25,5 +37,520 @@ impl AudioBuffer {
 
     pub fn duration_sec(&self) -> f32 {
         self.frame_count() as f32 / self.sample_rate.max(1) as f32
+    }
+
+    pub fn analyze(&self) -> AudioMetrics {
+        if self.samples.is_empty() {
+            return AudioMetrics {
+                duration_sec: 0.0,
+                rms_dbfs: -120.0,
+                peak_dbfs: -120.0,
+                clipped_samples: 0,
+                is_silent: true,
+            };
+        }
+        let mut sum_sq = 0.0f64;
+        let mut peak = 0.0f32;
+        let mut clipped = 0usize;
+        for &s in &self.samples {
+            let a = s.abs();
+            if a > peak {
+                peak = a;
+            }
+            if a >= 0.999 {
+                clipped += 1;
+            }
+            sum_sq += (s as f64) * (s as f64);
+        }
+        let rms = (sum_sq / self.samples.len() as f64).sqrt() as f32;
+        let rms_dbfs = if rms > 1e-6 {
+            20.0 * rms.log10()
+        } else {
+            -120.0
+        };
+        let peak_dbfs = if peak > 1e-6 {
+            20.0 * peak.log10()
+        } else {
+            -120.0
+        };
+        AudioMetrics {
+            duration_sec: self.duration_sec(),
+            rms_dbfs,
+            peak_dbfs,
+            clipped_samples: clipped,
+            is_silent: rms_dbfs < -60.0,
+        }
+    }
+
+    /// Convert to interleaved 16-bit little-endian PCM stereo samples.
+    pub fn to_i16_interleaved(&self) -> Vec<i16> {
+        self.samples
+            .iter()
+            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
+            .collect()
+    }
+
+    /// Write standard 16-bit stereo RIFF WAV file.
+    pub fn save_wav(&self, path: impl AsRef<Path>) -> Result<(), String> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+        }
+        let file = File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
+        let mut w = BufWriter::new(file);
+        let pcm = self.to_i16_interleaved();
+        let data_bytes = (pcm.len() * 2) as u32;
+        let riff_size = 36u32.saturating_add(data_bytes);
+        let byte_rate = self.sample_rate * 2 * 2;
+
+        w.write_all(b"RIFF").map_err(|e| e.to_string())?;
+        w.write_all(&riff_size.to_le_bytes())
+            .map_err(|e| e.to_string())?;
+        w.write_all(b"WAVE").map_err(|e| e.to_string())?;
+        w.write_all(b"fmt ").map_err(|e| e.to_string())?;
+        w.write_all(&16u32.to_le_bytes())
+            .map_err(|e| e.to_string())?;
+        w.write_all(&1u16.to_le_bytes())
+            .map_err(|e| e.to_string())?; // PCM
+        w.write_all(&2u16.to_le_bytes())
+            .map_err(|e| e.to_string())?; // stereo
+        w.write_all(&self.sample_rate.to_le_bytes())
+            .map_err(|e| e.to_string())?;
+        w.write_all(&byte_rate.to_le_bytes())
+            .map_err(|e| e.to_string())?;
+        w.write_all(&4u16.to_le_bytes())
+            .map_err(|e| e.to_string())?; // block align
+        w.write_all(&16u16.to_le_bytes())
+            .map_err(|e| e.to_string())?; // bits per sample
+        w.write_all(b"data").map_err(|e| e.to_string())?;
+        w.write_all(&data_bytes.to_le_bytes())
+            .map_err(|e| e.to_string())?;
+        for s in pcm {
+            w.write_all(&s.to_le_bytes()).map_err(|e| e.to_string())?;
+        }
+        w.flush().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Load a standard RIFF WAV file (16-bit PCM or 32-bit float, mono/stereo) and resample to target_sr.
+    pub fn load_wav(path: impl AsRef<Path>, target_sr: u32) -> Result<Self, String> {
+        let bytes =
+            std::fs::read(path.as_ref()).map_err(|e| format!("read wav: {e}"))?;
+        if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+            return Err("invalid WAV header".into());
+        }
+        let mut pos = 12usize;
+        let mut audio_fmt = 1u16;
+        let mut channels = 2u16;
+        let mut sample_rate = target_sr;
+        let mut bits_per_sample = 16u16;
+        let mut data_slice: Option<&[u8]> = None;
+
+        while pos + 8 <= bytes.len() {
+            let id = &bytes[pos..pos + 4];
+            let len = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
+            let body_start = pos + 8;
+            let body_end = (body_start + len).min(bytes.len());
+            if id == b"fmt " && body_end - body_start >= 16 {
+                let b = &bytes[body_start..body_end];
+                audio_fmt = u16::from_le_bytes([b[0], b[1]]);
+                channels = u16::from_le_bytes([b[2], b[3]]).max(1);
+                sample_rate = u32::from_le_bytes([b[4], b[5], b[6], b[7]]).max(1);
+                bits_per_sample = u16::from_le_bytes([b[14], b[15]]);
+            } else if id == b"data" {
+                data_slice = Some(&bytes[body_start..body_end]);
+            }
+            pos = body_end + (len & 1);
+        }
+
+        let raw = data_slice.ok_or("WAV missing data chunk")?;
+        let mut stereo = Vec::new();
+        let ch = channels as usize;
+        if audio_fmt == 1 && bits_per_sample == 16 {
+            let stride = ch * 2;
+            for frame in raw.chunks_exact(stride) {
+                let l = i16::from_le_bytes([frame[0], frame[1]]) as f32 / 32768.0;
+                let r = if ch >= 2 {
+                    i16::from_le_bytes([frame[2], frame[3]]) as f32 / 32768.0
+                } else {
+                    l
+                };
+                stereo.push(l);
+                stereo.push(r);
+            }
+        } else if audio_fmt == 3 && bits_per_sample == 32 {
+            let stride = ch * 4;
+            for frame in raw.chunks_exact(stride) {
+                let l = f32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]);
+                let r = if ch >= 2 {
+                    f32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]])
+                } else {
+                    l
+                };
+                stereo.push(l);
+                stereo.push(r);
+            }
+        } else {
+            return Err(format!(
+                "unsupported WAV format={audio_fmt} bits={bits_per_sample}"
+            ));
+        }
+
+        if sample_rate == target_sr {
+            return Ok(Self {
+                sample_rate: target_sr,
+                samples: stereo,
+            });
+        }
+        // Linear resample to target_sr for exact A/V sync.
+        let src_frames = stereo.len() / 2;
+        let dst_frames =
+            ((src_frames as f64) * (target_sr as f64 / sample_rate as f64)).round() as usize;
+        let mut resampled = vec![0.0f32; dst_frames * 2];
+        let ratio = sample_rate as f64 / target_sr as f64;
+        for i in 0..dst_frames {
+            let src_pos = i as f64 * ratio;
+            let idx0 = (src_pos.floor() as usize).min(src_frames.saturating_sub(1));
+            let idx1 = (idx0 + 1).min(src_frames.saturating_sub(1));
+            let frac = (src_pos - idx0 as f64) as f32;
+            resampled[i * 2] = stereo[idx0 * 2] * (1.0 - frac) + stereo[idx1 * 2] * frac;
+            resampled[i * 2 + 1] =
+                stereo[idx0 * 2 + 1] * (1.0 - frac) + stereo[idx1 * 2 + 1] * frac;
+        }
+        Ok(Self {
+            sample_rate: target_sr,
+            samples: resampled,
+        })
+    }
+}
+
+/// Mix all tracks in a `Scene` into a frame-accurate 48 kHz stereo `AudioBuffer`.
+pub fn mix_scene_audio(scene: &Scene) -> AudioBuffer {
+    let exact_dur = scene.total_frames() as f32 / scene.canvas.fps.max(1) as f32;
+    let mut master = AudioBuffer::silence(DEFAULT_SAMPLE_RATE, exact_dur);
+    if scene.audio.is_empty() {
+        return master;
+    }
+
+    for (idx, track) in scene.audio.iter().enumerate() {
+        let mut clip = render_track(track, exact_dur, DEFAULT_SAMPLE_RATE, idx as u64 + 1);
+        if clip.samples.is_empty() {
+            continue;
+        }
+        if let Some(lp) = track.lowpass_hz {
+            apply_biquad_lowpass(&mut clip.samples, DEFAULT_SAMPLE_RATE, lp);
+        }
+        if let Some(hp) = track.highpass_hz {
+            apply_biquad_highpass(&mut clip.samples, DEFAULT_SAMPLE_RATE, hp);
+        }
+
+        let gain = 10.0f32.powf(track.volume_db / 20.0);
+        let pan_ang = (track.pan.clamp(-1.0, 1.0) + 1.0) * 0.5 * FRAC_PI_2;
+        let pan_l = pan_ang.cos();
+        let pan_r = pan_ang.sin();
+        let start_frame = (track.start.max(0.0) * DEFAULT_SAMPLE_RATE as f32).round() as usize;
+        let clip_frames = clip.frame_count();
+        let master_frames = master.frame_count();
+        let fade_in_frames = (track.fade_in.max(0.0) * DEFAULT_SAMPLE_RATE as f32).round() as usize;
+        let fade_out_frames =
+            (track.fade_out.max(0.0) * DEFAULT_SAMPLE_RATE as f32).round() as usize;
+
+        for f in 0..clip_frames {
+            let dst_f = start_frame + f;
+            if dst_f >= master_frames {
+                break;
+            }
+            let mut env = 1.0f32;
+            if fade_in_frames > 0 && f < fade_in_frames {
+                let u = f as f32 / fade_in_frames as f32;
+                env *= 0.5 - 0.5 * (std::f32::consts::PI * u).cos();
+            }
+            if fade_out_frames > 0 && f + fade_out_frames > clip_frames {
+                let rem = clip_frames.saturating_sub(f);
+                let u = rem as f32 / fade_out_frames as f32;
+                env *= 0.5 - 0.5 * (std::f32::consts::PI * u).cos();
+            }
+            let l = clip.samples[f * 2] * gain * env * pan_l * std::f32::consts::SQRT_2;
+            let r = clip.samples[f * 2 + 1] * gain * env * pan_r * std::f32::consts::SQRT_2;
+            master.samples[dst_f * 2] += l;
+            master.samples[dst_f * 2 + 1] += r;
+        }
+    }
+
+    // Broadcast soft-knee limiter (preserves dynamic warmth, prevents harsh digital clipping).
+    for s in &mut master.samples {
+        let a = s.abs();
+        if a > 0.85 {
+            *s = s.signum() * (0.85 + 0.14 * ((a - 0.85) / 0.14).tanh());
+        }
+    }
+
+    master
+}
+
+fn render_track(track: &AudioTrack, scene_dur: f32, sr: u32, seed: u64) -> AudioBuffer {
+    if let Some(ref src) = track.src
+        && let Ok(mut buf) = AudioBuffer::load_wav(src, sr)
+    {
+        if let Some(dur) = track.duration {
+            let keep = ((dur.max(0.0) * sr as f32).round() as usize) * 2;
+            buf.samples.truncate(keep);
+        }
+        return buf;
+    }
+
+    let Some(synth) = track.synth else {
+        return AudioBuffer::silence(sr, 0.0);
+    };
+
+    let default_dur = match synth {
+        AudioSynthKind::SubHit => 0.75,
+        AudioSynthKind::Whoosh => 0.55,
+        AudioSynthKind::Chime => 1.10,
+        AudioSynthKind::Click => 0.035,
+        AudioSynthKind::Pad => (scene_dur - track.start).max(1.0),
+        AudioSynthKind::Pulse => (scene_dur - track.start).max(1.0),
+        AudioSynthKind::Riser => 1.5,
+        AudioSynthKind::Arp => (scene_dur - track.start).max(1.0),
+    };
+    let dur = track.duration.unwrap_or(default_dur).clamp(0.02, 600.0);
+    let frames = (dur * sr as f32).round() as usize;
+    let mut samples = vec![0.0f32; frames * 2];
+    let inv_sr = 1.0 / sr as f32;
+    let base_freq = track.freq.clamp(28.0, 8000.0);
+
+    match synth {
+        AudioSynthKind::SubHit => {
+            let mut phase = 0.0f32;
+            let mut rng = seed ^ 0x51A7;
+            for f in 0..frames {
+                let t = f as f32 * inv_sr;
+                let freq = base_freq * 0.45 + base_freq * 1.4 * (-t * 14.0).exp();
+                phase += TAU * freq * inv_sr;
+                let body = (phase.sin() * 1.25).tanh() * (-t * 4.2).exp();
+                let click = (next_noise(&mut rng) * 0.35 + (t * TAU * 180.0).sin() * 0.4)
+                    * (-t * 120.0).exp();
+                let v = (body * 0.85 + click * 0.35) * (t / 0.003).min(1.0);
+                samples[f * 2] = v;
+                samples[f * 2 + 1] = v;
+            }
+        }
+        AudioSynthKind::Whoosh => {
+            let mut rng = seed ^ 0x9E37;
+            let mut lp_l = 0.0f32;
+            let mut lp_r = 0.0f32;
+            let mut hp_l = 0.0f32;
+            let mut hp_r = 0.0f32;
+            for f in 0..frames {
+                let u = f as f32 / frames.max(1) as f32;
+                let env = (std::f32::consts::PI * u).sin().powf(1.4);
+                let cutoff = 0.04 + 0.38 * (std::f32::consts::PI * u).sin();
+                let nl = next_noise(&mut rng);
+                let nr = next_noise(&mut rng);
+                lp_l += cutoff * (nl - lp_l);
+                lp_r += cutoff * (nr - lp_r);
+                hp_l += 0.015 * (lp_l - hp_l);
+                hp_r += 0.015 * (lp_r - hp_r);
+                let pan = 0.5 + 0.35 * (u * 2.0 - 1.0);
+                samples[f * 2] = (lp_l - hp_l) * env * (1.2 - pan);
+                samples[f * 2 + 1] = (lp_r - hp_r) * env * (0.2 + pan);
+            }
+        }
+        AudioSynthKind::Chime => {
+            let f0 = if track.freq == 220.0 { 523.25 } else { base_freq };
+            for f in 0..frames {
+                let t = f as f32 * inv_sr;
+                let attack = (t / 0.005).min(1.0);
+                let p1 = (TAU * f0 * t).sin() * (-t * 2.6).exp();
+                let p2 = (TAU * f0 * 2.0 * t).sin() * 0.42 * (-t * 4.5).exp();
+                let p3 = (TAU * f0 * 3.005 * t).sin() * 0.20 * (-t * 6.8).exp();
+                let p4 = (TAU * f0 * 5.02 * t).sin() * 0.08 * (-t * 10.0).exp();
+                let shimmer = (TAU * (f0 * 1.003) * t).sin() * 0.18 * (-t * 3.0).exp();
+                samples[f * 2] = (p1 + p2 + p3 + p4) * attack * 0.55;
+                samples[f * 2 + 1] = (p1 + p2 - p3 * 0.8 + p4 + shimmer) * attack * 0.55;
+            }
+        }
+        AudioSynthKind::Click => {
+            let mut rng = seed ^ 0xCAFE;
+            for f in 0..frames {
+                let t = f as f32 * inv_sr;
+                let env = (-t * 190.0).exp();
+                let tone = (TAU * 1650.0 * t).sin() * 0.65 + (TAU * 3100.0 * t).sin() * 0.25;
+                let snap = next_noise(&mut rng) * 0.35 * (-t * 450.0).exp();
+                let v = (tone + snap) * env * 0.7;
+                samples[f * 2] = v;
+                samples[f * 2 + 1] = v;
+            }
+        }
+        AudioSynthKind::Pad => {
+            // Warm cinema major-9th / sus2 ambient chord pad
+            let root = if track.freq == 220.0 { 110.0 } else { base_freq };
+            let ratios = [1.0f32, 1.5, 2.0, 2.25, 3.0];
+            for f in 0..frames {
+                let t = f as f32 * inv_sr;
+                let breathe = 0.75 + 0.25 * (TAU * 0.22 * t).sin();
+                let mut l = 0.0f32;
+                let mut r = 0.0f32;
+                for (i, &rat) in ratios.iter().enumerate() {
+                    let detune = 1.0 + (i as f32 - 2.0) * 0.0022;
+                    let amp = 0.24 / (1.0 + i as f32 * 0.35);
+                    let fl = root * rat * detune;
+                    let fr = root * rat / detune;
+                    l += (TAU * fl * t).sin() * amp;
+                    r += (TAU * fr * t + 0.4 * i as f32).sin() * amp;
+                }
+                samples[f * 2] = l * breathe;
+                samples[f * 2 + 1] = r * breathe;
+            }
+        }
+        AudioSynthKind::Pulse => {
+            let bpm = 120.0f32;
+            let beat_dur = 60.0 / bpm;
+            for f in 0..frames {
+                let t = f as f32 * inv_sr;
+                let local = t % beat_dur;
+                let kick_env = (-local * 14.0).exp();
+                let kick_freq = 48.0 + 95.0 * (-local * 38.0).exp();
+                let kick = (TAU * kick_freq * local).sin() * kick_env * 0.65;
+                let sub = (TAU * base_freq * 0.5 * t).sin() * (0.25 + 0.2 * (-local * 6.0).exp());
+                let v = kick + sub;
+                samples[f * 2] = v;
+                samples[f * 2 + 1] = v;
+            }
+        }
+        AudioSynthKind::Riser => {
+            let mut rng = seed ^ 0xBEEF;
+            let mut lp = 0.0f32;
+            let mut phase = 0.0f32;
+            for f in 0..frames {
+                let u = f as f32 / frames.max(1) as f32;
+                let env = u.powf(1.8);
+                let freq = base_freq * (0.5 + 3.0 * u * u);
+                phase += TAU * freq * inv_sr;
+                let cutoff = 0.02 + 0.45 * u * u;
+                lp += cutoff * (next_noise(&mut rng) - lp);
+                let v = (phase.sin() * 0.35 + lp * 0.65) * env * 0.7;
+                samples[f * 2] = v;
+                samples[f * 2 + 1] = v;
+            }
+        }
+        AudioSynthKind::Arp => {
+            let notes = [1.0f32, 1.125, 1.25, 1.5, 1.667, 2.0, 1.5, 1.25];
+            let step_dur = 0.18f32;
+            for f in 0..frames {
+                let t = f as f32 * inv_sr;
+                let step = (t / step_dur).floor() as usize;
+                let local = t - step as f32 * step_dur;
+                let freq = base_freq * notes[step % notes.len()];
+                let env = (local / 0.008).min(1.0) * (-local * 9.5).exp();
+                let v = ((TAU * freq * local).sin() * 0.7
+                    + (TAU * freq * 2.0 * local).sin() * 0.22)
+                    * env
+                    * 0.55;
+                let pan = if step % 2 == 0 { 0.35 } else { 0.65 };
+                samples[f * 2] = v * (1.2 - pan);
+                samples[f * 2 + 1] = v * (0.2 + pan);
+            }
+        }
+    }
+
+    AudioBuffer {
+        sample_rate: sr,
+        samples,
+    }
+}
+
+#[inline]
+fn next_noise(state: &mut u64) -> f32 {
+    *state = state
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    let v = ((*state >> 33) as u32) as f32 / (u32::MAX as f32 * 0.5) - 1.0;
+    v.clamp(-1.0, 1.0)
+}
+
+fn apply_biquad_lowpass(samples: &mut [f32], sr: u32, cutoff_hz: f32) {
+    let fc = cutoff_hz.clamp(40.0, sr as f32 * 0.45);
+    let w0 = TAU * fc / sr as f32;
+    let cos_w0 = w0.cos();
+    let alpha = w0.sin() / std::f32::consts::SQRT_2;
+    let b0 = (1.0 - cos_w0) * 0.5;
+    let b1 = 1.0 - cos_w0;
+    let b2 = b0;
+    let a0 = 1.0 + alpha;
+    let a1 = -2.0 * cos_w0;
+    let a2 = 1.0 - alpha;
+    run_biquad_stereo(samples, b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0);
+}
+
+fn apply_biquad_highpass(samples: &mut [f32], sr: u32, cutoff_hz: f32) {
+    let fc = cutoff_hz.clamp(20.0, sr as f32 * 0.45);
+    let w0 = TAU * fc / sr as f32;
+    let cos_w0 = w0.cos();
+    let alpha = w0.sin() / std::f32::consts::SQRT_2;
+    let b0 = (1.0 + cos_w0) * 0.5;
+    let b1 = -(1.0 + cos_w0);
+    let b2 = b0;
+    let a0 = 1.0 + alpha;
+    let a1 = -2.0 * cos_w0;
+    let a2 = 1.0 - alpha;
+    run_biquad_stereo(samples, b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0);
+}
+
+fn run_biquad_stereo(samples: &mut [f32], b0: f32, b1: f32, b2: f32, a1: f32, a2: f32) {
+    let mut x1 = [0.0f32; 2];
+    let mut x2 = [0.0f32; 2];
+    let mut y1 = [0.0f32; 2];
+    let mut y2 = [0.0f32; 2];
+    for frame in samples.as_chunks_mut::<2>().0 {
+        for ch in 0..2 {
+            let x0 = frame[ch];
+            let y0 = b0 * x0 + b1 * x1[ch] + b2 * x2[ch] - a1 * y1[ch] - a2 * y2[ch];
+            x2[ch] = x1[ch];
+            x1[ch] = x0;
+            y2[ch] = y1[ch];
+            y1[ch] = y0;
+            frame[ch] = y0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kyne_core::parse_scene;
+
+    #[test]
+    fn mixes_multi_track_synth_audio_with_exact_duration() {
+        let scene = parse_scene(
+            r#"
+            canvas 1920x1080 @60 dur=3.0
+            audio bed synth=pad freq=110 vol=-14db fade=0.3:0.5 lowpass=1200
+            audio hit synth=sub_hit t=0.2 vol=-4db
+            audio sw synth=whoosh t=1.0 dur=0.5 vol=-8db
+            audio bell synth=chime t=2.0 freq=587 vol=-8db
+            "#,
+        )
+        .unwrap();
+        let buf = mix_scene_audio(&scene);
+        assert_eq!(buf.frame_count(), 3 * DEFAULT_SAMPLE_RATE as usize);
+        let m = buf.analyze();
+        assert!(!m.is_silent, "expected audible mixed audio, rms={}", m.rms_dbfs);
+        assert!(m.peak_dbfs <= 0.05, "limiter should prevent clipping, peak={}", m.peak_dbfs);
+    }
+
+    #[test]
+    fn wav_roundtrip_and_resample() {
+        let scene = parse_scene("canvas 640x360 @30 dur=0.5\naudio c synth=chime t=0 vol=-6db").unwrap();
+        let buf = mix_scene_audio(&scene);
+        let tmp = std::env::temp_dir().join("kyne_test_v05.wav");
+        buf.save_wav(&tmp).unwrap();
+        let loaded = AudioBuffer::load_wav(&tmp, DEFAULT_SAMPLE_RATE).unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(loaded.frame_count(), buf.frame_count());
+        assert!(!loaded.analyze().is_silent);
     }
 }

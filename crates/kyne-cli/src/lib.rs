@@ -1,3 +1,4 @@
+use kyne_audio::mix_scene_audio;
 use kyne_core::{KYNE_SPEC, Rgba8, parse_scene};
 use kyne_cpu::{FrameBuffer, render_frame, render_frames_parallel};
 use std::path::PathBuf;
@@ -108,6 +109,24 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
     }
 
     let t0 = Instant::now();
+    if out
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+    {
+        let buf = mix_scene_audio(&scene);
+        buf.save_wav(&out)?;
+        let m = buf.analyze();
+        eprintln!(
+            "mixed audio ({:.2}s, rms {:.1} dBFS, peak {:.1} dBFS) -> {} in {:.1} ms",
+            m.duration_sec,
+            m.rms_dbfs,
+            m.peak_dbfs,
+            out.display(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        return Ok(());
+    }
     let fb = render_frame(&scene, frame_idx);
     fb.save_png(&out)?;
     eprintln!(
