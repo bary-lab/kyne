@@ -466,6 +466,104 @@ impl VideoToolboxH264Encoder {
         })
     }
 
+    /// Encode a pre-packed BT.709 NV12 frame (`width*height*3/2` bytes) directly from GPU
+    /// with ZERO CPU color-space conversion (pure plane memcpy -> Apple MediaEngine HW!).
+    pub fn push_nv12_frame(&mut self, nv12: &[u8]) -> Result<(), String> {
+        let w = self.width as usize;
+        let h = self.height as usize;
+        let y_bytes = w * h;
+        let uv_bytes = y_bytes / 2;
+        if nv12.len() < y_bytes + uv_bytes {
+            return Err("NV12 buffer smaller than frame dimensions".into());
+        }
+
+        let mut pb: CVPixelBufferRef = ptr::null_mut();
+        unsafe {
+            let st = CVPixelBufferCreate(
+                ptr::null(),
+                w,
+                h,
+                K_CV_PIXEL_FORMAT_420V,
+                ptr::null(),
+                &mut pb,
+            );
+            if st != 0 || pb.is_null() {
+                return Err(format!("CVPixelBufferCreate failed ({st})"));
+            }
+            CVBufferSetAttachment(
+                pb,
+                kCVImageBufferColorPrimariesKey,
+                kCVImageBufferColorPrimaries_ITU_R_709_2 as CFTypeRef,
+                1,
+            );
+            CVBufferSetAttachment(
+                pb,
+                kCVImageBufferTransferFunctionKey,
+                kCVImageBufferTransferFunction_ITU_R_709_2 as CFTypeRef,
+                1,
+            );
+            CVBufferSetAttachment(
+                pb,
+                kCVImageBufferYCbCrMatrixKey,
+                kCVImageBufferYCbCrMatrix_ITU_R_709_2 as CFTypeRef,
+                1,
+            );
+
+            CVPixelBufferLockBaseAddress(pb, 0);
+            let y_base = CVPixelBufferGetBaseAddressOfPlane(pb, 0);
+            let y_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
+            let uv_base = CVPixelBufferGetBaseAddressOfPlane(pb, 1);
+            let uv_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
+
+            if !y_base.is_null() && !uv_base.is_null() {
+                if y_stride == w {
+                    ptr::copy_nonoverlapping(nv12.as_ptr(), y_base, y_bytes);
+                } else {
+                    for row in 0..h {
+                        ptr::copy_nonoverlapping(
+                            nv12.as_ptr().add(row * w),
+                            y_base.add(row * y_stride),
+                            w,
+                        );
+                    }
+                }
+                let uv_src = nv12.as_ptr().add(y_bytes);
+                let half_h = h / 2;
+                if uv_stride == w {
+                    ptr::copy_nonoverlapping(uv_src, uv_base, uv_bytes);
+                } else {
+                    for row in 0..half_h {
+                        ptr::copy_nonoverlapping(
+                            uv_src.add(row * w),
+                            uv_base.add(row * uv_stride),
+                            w,
+                        );
+                    }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pb, 0);
+
+            let pts = CMTime::make(self.frame_index * 1000, (self.fps * 1000) as i32);
+            let dur = CMTime::make(1000, (self.fps * 1000) as i32);
+            let mut flags_out: u32 = 0;
+            let enc = VTCompressionSessionEncodeFrame(
+                self.session,
+                pb,
+                pts,
+                dur,
+                ptr::null(),
+                ptr::null_mut(),
+                &mut flags_out,
+            );
+            CVPixelBufferRelease(pb);
+            if enc != 0 {
+                return Err(format!("VTCompressionSessionEncodeFrame failed ({enc})"));
+            }
+        }
+        self.frame_index += 1;
+        Ok(())
+    }
+
     /// Encode one sRGB RGBA8 frame directly via hardware VideoToolbox (zero RGB24 copy!).
     pub fn push_rgba8_frame(&mut self, rgba8: &[u8]) -> Result<(), String> {
         let w = self.width as usize;

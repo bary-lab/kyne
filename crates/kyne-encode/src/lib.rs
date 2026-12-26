@@ -71,6 +71,27 @@ impl Mp4StreamEncoder {
         Ok(Self::Ffmpeg { inner })
     }
 
+    pub fn supports_direct_nv12(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            matches!(self, Self::AppleHw { .. })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    pub fn push_nv12_frame(&mut self, nv12: &[u8]) -> Result<(), String> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::AppleHw { video, .. } => video.push_nv12_frame(nv12),
+            Self::Ffmpeg { .. } => {
+                Err("direct NV12 fastpath is only used with native hardware encoder".into())
+            }
+        }
+    }
+
     pub fn push_rgba8_frame(&mut self, rgba8: &[u8]) -> Result<(), String> {
         match self {
             #[cfg(target_os = "macos")]

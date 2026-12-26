@@ -247,6 +247,53 @@ fn sample_overlay_bilinear(base_off: u32, sw: u32, sh: u32, uv: vec2<f32>) -> ve
 
 @compute @workgroup_size(16, 16, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    // Mode 27: Pack 4x2 sRGB blocks from fb_b -> contiguous BT.709 NV12 bytes inside out_rgba8!
+    if (u.mode == 27u) {
+        let bw = u.width / 4u;
+        let bh = u.height / 2u;
+        if (gid.x >= bw || gid.y >= bh) {
+            return;
+        }
+        let x = gid.x * 4u;
+        let y0 = gid.y * 2u;
+        let y1 = y0 + 1u;
+        let r00 = fb_b[y0 * u.width + x].rgb * 255.0;
+        let r01 = fb_b[y0 * u.width + x + 1u].rgb * 255.0;
+        let r02 = fb_b[y0 * u.width + x + 2u].rgb * 255.0;
+        let r03 = fb_b[y0 * u.width + x + 3u].rgb * 255.0;
+        let r10 = fb_b[y1 * u.width + x].rgb * 255.0;
+        let r11 = fb_b[y1 * u.width + x + 1u].rgb * 255.0;
+        let r12 = fb_b[y1 * u.width + x + 2u].rgb * 255.0;
+        let r13 = fb_b[y1 * u.width + x + 3u].rgb * 255.0;
+
+        let yw = vec3<f32>(0.182586, 0.614231, 0.062007);
+        let y00 = u32(clamp(16.5 + dot(r00, yw), 16.0, 235.0));
+        let y01 = u32(clamp(16.5 + dot(r01, yw), 16.0, 235.0));
+        let y02 = u32(clamp(16.5 + dot(r02, yw), 16.0, 235.0));
+        let y03 = u32(clamp(16.5 + dot(r03, yw), 16.0, 235.0));
+        let y10 = u32(clamp(16.5 + dot(r10, yw), 16.0, 235.0));
+        let y11 = u32(clamp(16.5 + dot(r11, yw), 16.0, 235.0));
+        let y12 = u32(clamp(16.5 + dot(r12, yw), 16.0, 235.0));
+        let y13 = u32(clamp(16.5 + dot(r13, yw), 16.0, 235.0));
+
+        out_rgba8[y0 * bw + gid.x] = y00 | (y01 << 8u) | (y02 << 16u) | (y03 << 24u);
+        out_rgba8[y1 * bw + gid.x] = y10 | (y11 << 8u) | (y12 << 16u) | (y13 << 24u);
+
+        let a0 = (r00 + r01 + r10 + r11) * 0.25;
+        let a1 = (r02 + r03 + r12 + r13) * 0.25;
+        let cbw = vec3<f32>(-0.100644, -0.338572, 0.439216);
+        let crw = vec3<f32>(0.439216, -0.398942, -0.040274);
+        let cb0 = u32(clamp(128.5 + dot(a0, cbw), 16.0, 240.0));
+        let cr0 = u32(clamp(128.5 + dot(a0, crw), 16.0, 240.0));
+        let cb1 = u32(clamp(128.5 + dot(a1, cbw), 16.0, 240.0));
+        let cr1 = u32(clamp(128.5 + dot(a1, crw), 16.0, 240.0));
+
+        let uv_offset_u32 = u.height * bw;
+        out_rgba8[uv_offset_u32 + gid.y * bw + gid.x] =
+            cb0 | (cr0 << 8u) | (cb1 << 16u) | (cr1 << 24u);
+        return;
+    }
+
     // Quarter-resolution fast passes (modes 22..25) run on qw x qh grid (16x fewer threads!)
     if (u.mode >= 22u && u.mode <= 25u) {
         let qw = u32(u.extra.x);
@@ -655,10 +702,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             srgb = clamp(srgb + vec3<f32>(delta), vec3<f32>(0.0), vec3<f32>(1.0));
         }
 
-        let r8 = u32(clamp(srgb.r * 255.0 + 0.5, 0.0, 255.0));
-        let g8 = u32(clamp(srgb.g * 255.0 + 0.5, 0.0, 255.0));
-        let b8 = u32(clamp(srgb.b * 255.0 + 0.5, 0.0, 255.0));
-        out_rgba8[idx] = r8 | (g8 << 8u) | (b8 << 16u) | (255u << 24u);
+        if (u.extra.w > 0.5) {
+            // Store perceptual sRGB into fb_b for immediate GPU NV12 pack pass (mode 27)
+            fb_b[idx] = vec4<f32>(srgb, 1.0);
+        } else {
+            let r8 = u32(clamp(srgb.r * 255.0 + 0.5, 0.0, 255.0));
+            let g8 = u32(clamp(srgb.g * 255.0 + 0.5, 0.0, 255.0));
+            let b8 = u32(clamp(srgb.b * 255.0 + 0.5, 0.0, 255.0));
+            out_rgba8[idx] = r8 | (g8 << 8u) | (b8 << 16u) | (255u << 24u);
+        }
         return;
     }
 

@@ -224,8 +224,88 @@ impl GpuRenderer {
         self.last_overlay_len = 0;
     }
 
-    /// Stream an entire sequence of frames using double-buffered async GPU readback
-    /// (frame `i+1` executes on Metal GPU concurrently while frame `i` maps & hands off to VideoToolbox!).
+    /// Stream an entire sequence directly as GPU-packed BT.709 NV12 frames (`3.11 MB` at 1080p —
+    /// 2.67x less readback bandwidth & 0.0 ms CPU color conversion!).
+    pub fn render_frames_streaming_nv12<F>(
+        &mut self,
+        scene: &Scene,
+        total_frames: u32,
+        mut on_frame: F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(Vec<u8>) -> Result<(), String>,
+    {
+        if total_frames == 0 {
+            return Ok(());
+        }
+        self.ensure_size(scene.canvas.width, scene.canvas.height);
+        let nv12_bytes = ((self.width as u64) * (self.height as u64) * 3) / 2;
+
+        struct PendingReadback {
+            slot: usize,
+            sub: wgpu::SubmissionIndex,
+            rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+        }
+        let mut pending: Option<PendingReadback> = None;
+
+        for fi in 0..total_frames {
+            let slot = (fi as usize) & 1;
+            let sub = self.submit_frame_to_slot(scene, fi, slot, true);
+
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.readback_bufs[slot]
+                .slice(0..nv12_bytes)
+                .map_async(wgpu::MapMode::Read, move |res| {
+                    let _ = tx.send(res);
+                });
+
+            if let Some(prev) = pending.take() {
+                let _ = self.device.poll(wgpu::PollType::Wait {
+                    submission_index: Some(prev.sub),
+                    timeout: None,
+                });
+                prev.rx
+                    .recv()
+                    .map_err(|e| format!("gpu map recv: {e}"))?
+                    .map_err(|e| format!("gpu map err: {e}"))?;
+                let bytes = {
+                    let view = self.readback_bufs[prev.slot]
+                        .slice(0..nv12_bytes)
+                        .get_mapped_range()
+                        .map_err(|e| format!("gpu mapped range: {e}"))?;
+                    view.to_vec()
+                };
+                self.readback_bufs[prev.slot].unmap();
+                on_frame(bytes)?;
+            }
+
+            pending = Some(PendingReadback { slot, sub, rx });
+        }
+
+        if let Some(last) = pending {
+            let _ = self.device.poll(wgpu::PollType::Wait {
+                submission_index: Some(last.sub),
+                timeout: None,
+            });
+            last.rx
+                .recv()
+                .map_err(|e| format!("gpu map recv: {e}"))?
+                .map_err(|e| format!("gpu map err: {e}"))?;
+            let bytes = {
+                let view = self.readback_bufs[last.slot]
+                    .slice(0..nv12_bytes)
+                    .get_mapped_range()
+                    .map_err(|e| format!("gpu mapped range: {e}"))?;
+                view.to_vec()
+            };
+            self.readback_bufs[last.slot].unmap();
+            on_frame(bytes)?;
+        }
+
+        Ok(())
+    }
+
+    /// Stream an entire sequence of frames using double-buffered async GPU readback.
     pub fn render_frames_streaming<F>(
         &mut self,
         scene: &Scene,
@@ -249,7 +329,7 @@ impl GpuRenderer {
 
         for fi in 0..total_frames {
             let slot = (fi as usize) & 1;
-            let sub = self.submit_frame_to_slot(scene, fi, slot);
+            let sub = self.submit_frame_to_slot(scene, fi, slot, false);
 
             let (tx, rx) = std::sync::mpsc::channel();
             self.readback_bufs[slot]
@@ -307,7 +387,7 @@ impl GpuRenderer {
     /// Render a single frame directly on GPU to packed sRGB RGBA8 bytes (`width * height * 4`).
     pub fn render_frame_rgba8(&mut self, scene: &Scene, frame_index: u32) -> Result<Vec<u8>, String> {
         self.ensure_size(scene.canvas.width, scene.canvas.height);
-        self.submit_frame_to_slot(scene, frame_index, 0);
+        self.submit_frame_to_slot(scene, frame_index, 0, false);
 
         let slice = self.readback_bufs[0].slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -336,6 +416,7 @@ impl GpuRenderer {
         scene: &Scene,
         frame_index: u32,
         readback_slot: usize,
+        pack_nv12: bool,
     ) -> wgpu::SubmissionIndex {
         let fps = scene.canvas.fps.max(1) as f32;
         let base_t = frame_index as f32 / fps;
@@ -431,8 +512,15 @@ impl GpuRenderer {
             passes.push(comb);
         }
 
-        // Cinema Post-Processing + Perceptual Grain + Dither + RGBA8 pack
-        passes.push(self.build_post_grade(&eval_center.grade, frame_index));
+        // Cinema Post-Processing + Perceptual Grain + Dither + RGBA8 or GPU-Direct NV12 pack
+        let mut pg = self.build_post_grade(&eval_center.grade, frame_index);
+        if pack_nv12 {
+            pg.extra[3] = 1.0;
+            passes.push(pg);
+            passes.push(self.base_uniform(27));
+        } else {
+            passes.push(pg);
+        }
 
         // Grow overlay GPU buffer if needed for heavy multi-image scenes
         if overlay_arena.len() > self.overlay_capacity_bytes {
@@ -481,6 +569,8 @@ impl GpuRenderer {
         let full_wg_y = self.height.div_ceil(16);
         let q_wg_x = qw.div_ceil(16);
         let q_wg_y = qh.div_ceil(16);
+        let nv12_wg_x = (self.width / 4).div_ceil(16);
+        let nv12_wg_y = (self.height / 2).div_ceil(16);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -497,13 +587,19 @@ impl GpuRenderer {
                 cpass.set_bind_group(0, &self.bind_group, &[dyn_offset]);
                 if (22..=25).contains(&u.mode) {
                     cpass.dispatch_workgroups(q_wg_x, q_wg_y, 1);
+                } else if u.mode == 27 {
+                    cpass.dispatch_workgroups(nv12_wg_x, nv12_wg_y, 1);
                 } else {
                     cpass.dispatch_workgroups(full_wg_x, full_wg_y, 1);
                 }
             }
         }
 
-        let byte_size = (self.width as u64) * (self.height as u64) * 4;
+        let byte_size = if pack_nv12 {
+            ((self.width as u64) * (self.height as u64) * 3) / 2
+        } else {
+            (self.width as u64) * (self.height as u64) * 4
+        };
         encoder.copy_buffer_to_buffer(
             &self.out_rgba8,
             0,

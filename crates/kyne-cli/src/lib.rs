@@ -176,30 +176,45 @@ pub fn render_scene_to_path(
             && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
         {
             let adapter = gpu.adapter_name().to_string();
+            let use_nv12 = enc.supports_direct_nv12()
+                && scene.canvas.width.is_multiple_of(4)
+                && scene.canvas.height.is_multiple_of(2);
             // Pipeline Metal GPU rendering & VideoToolbox HW encoding concurrently!
             let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
             let enc_handle = std::thread::spawn(move || -> Result<(), String> {
-                while let Ok(rgba) = rx.recv() {
-                    enc.push_rgba8_frame(&rgba)?;
+                while let Ok(buf) = rx.recv() {
+                    if use_nv12 {
+                        enc.push_nv12_frame(&buf)?;
+                    } else {
+                        enc.push_rgba8_frame(&buf)?;
+                    }
                 }
                 enc.finish()
             });
-            gpu.render_frames_streaming(scene, total, |rgba| {
-                tx.send(rgba)
-                    .map_err(|_| "encoder channel closed".to_string())
-            })?;
+            if use_nv12 {
+                gpu.render_frames_streaming_nv12(scene, total, |nv12| {
+                    tx.send(nv12)
+                        .map_err(|_| "encoder channel closed".to_string())
+                })?;
+            } else {
+                gpu.render_frames_streaming(scene, total, |rgba| {
+                    tx.send(rgba)
+                        .map_err(|_| "encoder channel closed".to_string())
+                })?;
+            }
             drop(tx);
             enc_handle
                 .join()
                 .map_err(|_| "encoder thread panicked".to_string())??;
             let elapsed = t0.elapsed().as_secs_f64();
             eprintln!(
-                "encoded {} frames ({}x{} @{}fps, GPU: {}) -> {} in {:.2}s ({:.1} fps)",
+                "encoded {} frames ({}x{} @{}fps, GPU: {}{}) -> {} in {:.2}s ({:.1} fps)",
                 total,
                 scene.canvas.width,
                 scene.canvas.height,
                 scene.canvas.fps,
                 adapter,
+                if use_nv12 { " NV12" } else { "" },
                 out.display(),
                 elapsed,
                 total as f64 / elapsed.max(1e-4)

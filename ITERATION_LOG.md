@@ -290,3 +290,23 @@
     - Showcase 03 (`bary` 3D Cinema): **`5.59 s` (`64.4 fps`)** — **`12.8×` faster** than `v1.5.0`!
 - **Next-Round Weaknesses to Eliminate (`v1.8.0`)**:
   - Profiling shows single-threaded CPU `RGBA8 -> NV12` BT.709 conversion + `8.29 MB/frame` RGBA8 readback caps throughput around ~64 fps. Compute packed BT.709 `NV12` (`3.11 MB/frame`, `2.67×` less readback!) directly on Metal GPU and copy straight into `CVPixelBuffer` planes to blast past **100–160+ fps** at 1080p60!
+
+---
+
+## `v1.8.0` — GPU-Direct BT.709 NV12 Zero-Copy Hardware Encode Pipeline
+- **Changes**:
+  - Added GPU-direct BT.709 NV12 packing compute kernel (`mode == 27u` in `crates/kyne-gpu/src/shader.wgsl`) packing 4×2 sRGB blocks straight from `fb_b` into contiguous Y + interleaved UV planes (`3.11 MB/frame` at 1080p — **`2.67×` less GPU->CPU readback bandwidth** than `8.29 MB/frame` RGBA8 and `0.0 ms` CPU YUV conversion).
+  - Added `GpuRenderer::render_frames_streaming_nv12`, `VideoToolboxH264Encoder::push_nv12_frame`, and `Mp4StreamEncoder::supports_direct_nv12()` automatically selecting the zero-copy NV12 path when native Apple VideoToolbox HW encoding is active.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **23/23 passed, 0 warnings**.
+  - Binary Sizes (`release-lite` arm64):
+    - **`kyne-lite` = `952 KiB` (`975,216 B`)** (budget `<= 1.5 MB`).
+    - **`kyne` (full GPU) = `2.32 MiB` (`2,427,792 B`)** (budget `<= 5.0 MB`).
+  - **Full 360-frame 1080p60 MP4 Renders (`AVFoundation` verified `6.000s 1920x1080 @60.0fps video=1 audio=1`)**:
+    - Showcase 01: `5.82 s` (`61.8 fps`).
+    - Showcase 02: `7.21 s` (`49.9 fps`).
+    - Showcase 03: `5.72 s` (`62.9 fps`).
+  - **Visual & Colorimetric Verification**: Extracted mid-frames from all 3 NV12-encoded H.264 MP4s via `AVAssetImageGenerator` and inspected via `read_file` — spotless BT.709 color fidelity, zero Cb/Cr chroma swap, razor-sharp typography & rose-gold `bary` 3D highlights.
+- **Profiling Insight / Next-Round Weaknesses to Eliminate (`v1.9.0`)**:
+  - Cutting readback by `2.67×` and eliminating CPU YUV conversion left render time nearly unchanged (`~5.7 s` = `~15.8 ms/frame`), proving **readback & YUV conversion were NOT the remaining bottleneck** — the real bottleneck is GPU fragment overdraw (every tiny 200×40 text/SVG/pill layer dispatches full `1920×1080` = 2.07M threads!) + `motion_samples` subframes + CPU chart drawing!
+  - Next (`v1.9.0`): add **Tight Bounding-Box GPU Workgroup Scissoring**, **adaptive motion-blur sampling**, **fast chart rendering**, built-in `kyne bench` telemetry command (measuring wall time, FPS, peak RSS), and a GPU-vs-CPU BT.709 NV12 accuracy test!
