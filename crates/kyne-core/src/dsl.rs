@@ -73,6 +73,7 @@ pub fn parse_scene(input: &str) -> Result<Scene, ParseError> {
             "line" => scene.layers.push(parse_line(&tokens[1..], line_no)?),
             "text" => scene.layers.push(parse_text(&tokens[1..], line_no)?),
             "svg" => scene.layers.push(parse_svg(&tokens[1..], line_no)?),
+            "poly" | "star" => scene.layers.push(parse_poly(&tokens[1..], line_no)?),
             "image" => scene.layers.push(parse_image(&tokens[1..], line_no)?),
             "seq" => scene.layers.push(parse_seq(&tokens[1..], line_no)?),
             "chart" => scene.layers.push(parse_chart(&tokens[1..], line_no)?),
@@ -763,6 +764,24 @@ fn parse_svg(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
     };
     let fill = kv.get("fill").and_then(|v| Fill::parse(v));
     let stroke = kv.get("stroke").and_then(|v| parse_stroke(v));
+    let (mut trim_start, mut trim_end) = (0.0f32, 1.0f32);
+    if let Some(tr) = kv.get("trim")
+        && let Ok((s, e)) = parse_range(tr)
+    {
+        trim_start = s.clamp(0.0, 1.0);
+        trim_end = e.clamp(0.0, 1.0);
+    }
+    if let Some(ts) = kv.get("trim_start")
+        && let Ok(v) = ts.parse::<f32>()
+    {
+        trim_start = v.clamp(0.0, 1.0);
+    }
+    if let Some(te) = kv.get("trim_end")
+        && let Ok(v) = te.parse::<f32>()
+    {
+        trim_end = v.clamp(0.0, 1.0);
+    }
+    let tip_glow = kv.get("tip_glow").is_some_and(|v| *v == "true" || *v == "1");
     let mut layer = Layer::new(
         id,
         LayerKind::Svg {
@@ -772,6 +791,82 @@ fn parse_svg(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
             is_path_only,
             fill,
             stroke,
+            trim_start,
+            trim_end,
+            tip_glow,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_poly(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("poly");
+    let sides = kv
+        .get("sides")
+        .or_else(|| kv.get("points"))
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(6)
+        .clamp(3, 64);
+    let r = f32_kv(&kv, "r", 64.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(2.0, 2000.0);
+    let inner_r = kv
+        .get("inner_r")
+        .and_then(|v| v.parse::<f32>().ok())
+        .map(|v| v.clamp(1.0, r));
+    let fill = kv.get("fill").and_then(|v| Fill::parse(v));
+    let stroke = kv.get("stroke").and_then(|v| parse_stroke(v));
+    let (mut trim_start, mut trim_end) = (0.0f32, 1.0f32);
+    if let Some(tr) = kv.get("trim")
+        && let Ok((s, e)) = parse_range(tr)
+    {
+        trim_start = s.clamp(0.0, 1.0);
+        trim_end = e.clamp(0.0, 1.0);
+    }
+    let tip_glow = kv.get("tip_glow").is_some_and(|v| *v == "true" || *v == "1");
+
+    // Build centered regular polygon or star SVG document in [0..2r, 0..2r] viewBox
+    let dim = r * 2.0;
+    let cx = r;
+    let cy = r;
+    let mut d = String::new();
+    let total_verts = if inner_r.is_some() { sides * 2 } else { sides };
+    for i in 0..total_verts {
+        let ang = -std::f32::consts::FRAC_PI_2
+            + (i as f32 / total_verts as f32) * std::f32::consts::TAU;
+        let rad = if let Some(ir) = inner_r
+            && i % 2 == 1
+        {
+            ir
+        } else {
+            r * 0.92
+        };
+        let px = cx + ang.cos() * rad;
+        let py = cy + ang.sin() * rad;
+        if i == 0 {
+            d.push_str(&format!("M{px:.2} {py:.2}"));
+        } else {
+            d.push_str(&format!(" L{px:.2} {py:.2}"));
+        }
+    }
+    d.push_str(" Z");
+    let svg_src = format!(
+        "<svg viewBox='0 0 {dim:.1} {dim:.1}'><path d='{d}'/></svg>"
+    );
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Svg {
+            w: dim,
+            h: dim,
+            source: svg_src,
+            is_path_only: false,
+            fill,
+            stroke,
+            trim_start,
+            trim_end,
+            tip_glow,
         },
     );
     apply_common_layer_attrs(&mut layer, &kv, line)?;

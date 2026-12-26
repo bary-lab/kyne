@@ -454,3 +454,15 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **31/31 passed, 0 warnings** (including `< 1,000`-token `KYNE_SPEC`).
   - Visual Inspection (`read_file` on 6-frame `v24_kinetic_typo.png`, rendered in `173.7 ms`): crisp word-by-word spring rise, razor-sharp baseline mask clipping, and clean CJK+Latin karaoke sweep.
 - **Next-Round Plan (`v2.5.0`)**: **After Effects-Grade SVG Trim Paths (`trim_start` / `trim_end`) + Procedural Vector Shape Layers (`poly` / `star`)** — enabling progressive draw-on circuit pipelines, signature reveals, glowing leading-tip strokes, and animated polygons/stars!
+
+---
+
+## `v2.5.0` — After Effects-Grade SVG Trim Paths (`trim_start`/`trim_end`), Glowing Leading Tip & Procedural `poly`/`star` Shapes
+- **Changes**:
+  - Added exact arc-length `Path::stroke_outline_trimmed(width, trim_start, trim_end) -> (Path, Option<(f32, f32)>)` in `kyne-vector::raster` computing trimmed round-capped capsules plus the exact leading-tip coordinate across open and closed contours.
+  - Extended `LayerKind::Svg` with `trim_start`, `trim_end` (both keyframe-animatable via `anim id.trim_start` / `anim id.trim_end`), and `tip_glow=true` rendering a luminous additive laser spark right at the active drawing head, with smooth fill reveal upon contour completion.
+  - Added procedural `poly` / `star` directives (`poly ID sides=N r=PX [inner_r=PX]`) compiling cleanly into `LayerKind::Svg` with zero extra runtime overhead.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **31/31 passed, 0 warnings** (`KYNE_SPEC` `< 1,000` tokens verified).
+  - Visual Inspection (`read_file` on 6-frame `v25_trim_paths.png`, rendered in `135.4 ms`): glowing fiber-optic circuit packet racing across blueprint grid + progressive hexagon & rotating star draw-ons with glowing tips.
+- **Next-Round Plan (`v2.6.0`)**: **Real-Time Audio-Reactive FFT Spectrum & Waveform Visualizer (`audio_viz`: `bars` / `wave` / `ring`)** powered by a zero-dependency pure-Rust Radix-2 Cooley-Tukey FFT inside `kyne-audio` analyzing the scene's actual 48 kHz audio mix!

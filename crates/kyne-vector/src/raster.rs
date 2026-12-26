@@ -166,15 +166,37 @@ impl Path {
 
     /// Expand a path into a fillable stroked polygon outline (with clean bevel/round joins & caps).
     pub fn stroke_outline(&self, stroke_width: f32) -> Path {
-        let half = (stroke_width * 0.5).max(0.15);
-        let contours = self.flatten(0.2);
-        let mut out = Path::new();
+        self.stroke_outline_trimmed(stroke_width, 0.0, 1.0).0
+    }
 
+    /// Generate an arc-length trimmed round-capped stroke outline (`trim_start..trim_end` in `[0, 1]`)
+    /// plus the exact leading-tip world coordinate for After Effects-style draw-on glow!
+    pub fn stroke_outline_trimmed(
+        &self,
+        stroke_width: f32,
+        trim_start: f32,
+        trim_end: f32,
+    ) -> (Path, Option<(f32, f32)>) {
+        let half = (stroke_width * 0.5).max(0.15);
+        let mut out = Path::new();
+        let t0 = trim_start.clamp(0.0, 1.0);
+        let t1 = trim_end.clamp(0.0, 1.0);
+        if t1 <= t0 + 1e-5 {
+            return (out, None);
+        }
+
+        struct TrimSeg {
+            p0: (f32, f32),
+            p1: (f32, f32),
+            len: f32,
+        }
+        let contours = self.flatten(0.2);
+        let mut segments: Vec<TrimSeg> = Vec::new();
+        let mut total_len = 0.0f32;
         for (pts, closed) in contours {
             if pts.len() < 2 {
                 continue;
             }
-            // Deduplicate consecutive near-identical points.
             let mut clean: Vec<(f32, f32)> = Vec::with_capacity(pts.len());
             for p in pts {
                 if clean.last().is_none_or(|&q| (p.0 - q.0).hypot(p.1 - q.1) > 1e-3) {
@@ -184,24 +206,49 @@ impl Path {
             if clean.len() < 2 {
                 continue;
             }
-
-            // Build capsules per segment — guaranteed artifact-free for arbitrary sharp joins,
-            // crossings, and variable curves when rasterized with NonZero coverage clamping.
-            let seg_count = clean.len() - 1;
-            for i in 0..seg_count {
+            for i in 0..(clean.len() - 1) {
                 let p0 = clean[i];
                 let p1 = clean[i + 1];
-                add_capsule_segment(&mut out, p0, p1, half);
+                let len = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+                if len > 1e-4 {
+                    segments.push(TrimSeg { p0, p1, len });
+                    total_len += len;
+                }
             }
             if closed && clean.len() >= 3 {
                 let p0 = *clean.last().unwrap();
                 let p1 = clean[0];
-                if (p0.0 - p1.0).hypot(p0.1 - p1.1) > 1e-3 {
-                    add_capsule_segment(&mut out, p0, p1, half);
+                let len = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+                if len > 1e-4 {
+                    segments.push(TrimSeg { p0, p1, len });
+                    total_len += len;
                 }
             }
         }
-        out
+        if total_len <= 1e-5 {
+            return (out, None);
+        }
+
+        let s_min = t0 * total_len;
+        let s_max = t1 * total_len;
+        let mut acc = 0.0f32;
+        let mut tip: Option<(f32, f32)> = None;
+        for seg in segments {
+            let TrimSeg { p0, p1, len } = seg;
+            let seg_end = acc + len;
+            if seg_end >= s_min && acc <= s_max {
+                let a = ((s_min - acc) / len).clamp(0.0, 1.0);
+                let b = ((s_max - acc) / len).clamp(0.0, 1.0);
+                if b > a + 1e-5 {
+                    let q0 = (p0.0 + (p1.0 - p0.0) * a, p0.1 + (p1.1 - p0.1) * a);
+                    let q1 = (p0.0 + (p1.0 - p0.0) * b, p0.1 + (p1.1 - p0.1) * b);
+                    add_capsule_segment(&mut out, q0, q1, half);
+                    tip = Some(q1);
+                }
+            }
+            acc = seg_end;
+        }
+        (out, tip)
     }
 }
 

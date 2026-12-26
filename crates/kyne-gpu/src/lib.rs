@@ -1259,11 +1259,22 @@ fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
             glow.is_some().hash(&mut h);
             Some(h.finish())
         }
-        LayerKind::Svg { source, w, h: hh, .. } => {
+        LayerKind::Svg {
+            source,
+            w,
+            h: hh,
+            trim_start,
+            trim_end,
+            tip_glow,
+            ..
+        } => {
             2u8.hash(&mut h);
             source.hash(&mut h);
             w.to_bits().hash(&mut h);
             hh.to_bits().hash(&mut h);
+            trim_start.to_bits().hash(&mut h);
+            trim_end.to_bits().hash(&mut h);
+            tip_glow.hash(&mut h);
             Some(h.finish())
         }
         LayerKind::Image { src, w, h: hh, .. } => {

@@ -311,6 +311,12 @@ pub enum LayerKind {
         is_path_only: bool,
         fill: Option<Fill>,
         stroke: Option<Stroke>,
+        #[serde(default)]
+        trim_start: f32,
+        #[serde(default = "default_one")]
+        trim_end: f32,
+        #[serde(default)]
+        tip_glow: bool,
     },
     Image {
         src: String,

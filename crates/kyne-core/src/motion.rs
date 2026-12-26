@@ -546,6 +546,18 @@ fn apply_tracks_to_layer(tracks: &[AnimTrack], t: f32, layer: &mut Layer) {
                 *size = v.max(4.0);
             }
         }
+        LayerKind::Svg {
+            trim_start,
+            trim_end,
+            ..
+        } => {
+            if let Some(v) = eval_property_tracks(tracks, &id, "trim_start", t) {
+                *trim_start = v.clamp(0.0, 1.0);
+            }
+            if let Some(v) = eval_property_tracks(tracks, &id, "trim_end", t) {
+                *trim_end = v.clamp(0.0, 1.0);
+            }
+        }
         _ => {}
     }
 }

@@ -374,6 +374,9 @@ fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
             is_path_only,
             fill,
             stroke,
+            trim_start,
+            trim_end,
+            tip_glow,
         } => {
             draw_svg_layer(
                 fb,
@@ -384,6 +387,9 @@ fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
                 *is_path_only,
                 fill.as_ref(),
                 *stroke,
+                *trim_start,
+                *trim_end,
+                *tip_glow,
                 opacity,
                 layer.blend,
             );
@@ -1552,6 +1558,9 @@ fn draw_svg_layer(
     is_path_only: bool,
     fill: Option<&Fill>,
     stroke: Option<Stroke>,
+    trim_start: f32,
+    trim_end: f32,
+    tip_glow: bool,
     opacity: f32,
     blend: BlendMode,
 ) {
@@ -1571,22 +1580,67 @@ fn draw_svg_layer(
     let (gx0, gy0, gx1, gy1) = xform.transform_aabb(-w * 0.5, -h * 0.5, w * 0.5, h * 0.5);
     let gw = (gx1 - gx0).max(1.0);
     let gh = (gy1 - gy0).max(1.0);
+    let is_trimmed = trim_start > 0.001 || trim_end < 0.999;
 
     for shape in &doc.shapes {
         let t_path = shape.path.transformed(world_from_svg);
         let alpha = opacity * shape.opacity;
-        if let Some(ref f) = shape.fill
+        // Fade fill smoothly only once trimmed stroke completes if trim is active
+        let fill_alpha = if is_trimmed {
+            alpha * ((trim_end - 0.78) / 0.22).clamp(0.0, 1.0)
+        } else {
+            alpha
+        };
+        if fill_alpha > 1e-4
+            && let Some(ref f) = shape.fill
             && let Some(mask) = rasterize_path(&t_path, fb.width, fb.height, shape.fill_rule)
         {
-            blit_mask_with_fill(fb, &mask, mask.x, mask.y, f, gx0, gy0, gw, gh, alpha, blend);
+            blit_mask_with_fill(
+                fb, &mask, mask.x, mask.y, f, gx0, gy0, gw, gh, fill_alpha, blend,
+            );
         }
         if let Some(st) = shape.stroke {
             let sw = (st.width * scale * xform.approx_scale()).max(0.5);
-            let outline = t_path.stroke_outline(sw);
+            let (outline, tip) = t_path.stroke_outline_trimmed(sw, trim_start, trim_end);
             if let Some(mask) = rasterize_path(&outline, fb.width, fb.height, FillRule::NonZero) {
                 let sfill = Fill::solid(st.color);
                 blit_mask_with_fill(
                     fb, &mask, mask.x, mask.y, &sfill, gx0, gy0, gw, gh, alpha, blend,
+                );
+            }
+            // Luminous glowing leading spark at active Trim Path head!
+            if tip_glow
+                && is_trimmed
+                && let Some((tx, ty)) = tip
+            {
+                let tip_r = (sw * 3.8).clamp(8.0, 38.0);
+                let halo = Fill::RadialGradient {
+                    stops: vec![
+                        kyne_core::GradientStop {
+                            offset: 0.0,
+                            color: Rgba8::WHITE,
+                        },
+                        kyne_core::GradientStop {
+                            offset: 0.35,
+                            color: st.color,
+                        },
+                        kyne_core::GradientStop {
+                            offset: 1.0,
+                            color: Rgba8::new(st.color.r, st.color.g, st.color.b, 0),
+                        },
+                    ],
+                };
+                draw_rounded_rect_direct(
+                    fb,
+                    tx,
+                    ty,
+                    tip_r * 2.0,
+                    tip_r * 2.0,
+                    tip_r,
+                    &halo,
+                    None,
+                    alpha,
+                    BlendMode::Screen,
                 );
             }
         }
