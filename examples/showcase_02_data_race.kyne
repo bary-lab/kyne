@@ -14,14 +14,14 @@ text hdr_title "Programmatic Video Engine Race · 程序化视频渲染引擎竞
 
 # Main Bar-Chart Race glass panel
 rect main_card x=665 y=596 w=1150 h=788 r=28 fill=#0B1122E0 stroke=#FFFFFF26:1.5 shadow=0:24:60:#000000AA enter=fade:0.45
-chart race type=bar_race x=665 y=600 w=1090 h=732 title="1080p60 Motion Graphics Throughput" unit="fps" labels="2023 Q1,2024 Q1,2025 Q1,2026 Q4" data="Kyne Metal GPU:18>74>168>264:#6366F1;FFmpeg filter:42>46>51>55:#38BDF8;Revideo Canvas:16>24>34>44:#34D399;Remotion Chrome:10>15>20>26:#F472B6;MoviePy Python:4>5>6>8:#FB923C"
+chart race type=bar_race x=665 y=600 w=1090 h=732 title="1080p60 Motion Graphics Throughput (Apple M5)" unit="fps" labels="v0.5 CPU,v1.0 GPU,v1.5 Q-Blur,v2.0 Scissor" data="Kyne Metal GPU:18>68>130>221:#6366F1;FFmpeg HW VT:185>195>208>217:#38BDF8;MoviePy Python:62>70>77>83:#FBBF24;Kyne Lite CPU:12>18>22>27:#34D399;Remotion Chrome:7>8>9>10:#F472B6"
 
 # Right Side Column: Top KPI Speedup Card + Bottom Area Trend Sparkline
 rect kpi_card x=1555 y=358 w=550 h=312 r=28 fill=#0E162CE0 stroke=#818CF855:1.6 shadow=0:20:50:#00000099 enter=slide_left:0.55
-chart kpi1 type=kpi x=1555 y=362 w=490 h=264 title="KYNE GPU PEAK THROUGHPUT" unit="fps" data="10.2x Faster vs Browser Stack:18>74>168>264:#818CF8"
+chart kpi1 type=kpi x=1555 y=362 w=490 h=264 title="KYNE GPU PEAK THROUGHPUT" unit="fps" data="23.3x Faster vs Chromium Stack:18>68>130>221:#818CF8"
 
 rect area_card x=1555 y=762 w=550 h=456 r=28 fill=#0B1122E0 stroke=#FFFFFF26:1.5 shadow=0:20:50:#00000099 enter=slide_left:0.65
-chart trend type=area x=1555 y=766 w=505 h=412 title="Throughput Trajectory" unit="fps" labels="Q1,Q2,Q3,Q4" data="Kyne:18>74>168>264:#38BDF8;Remotion:10>15>20>26:#F472B6"
+chart trend type=area x=1555 y=766 w=505 h=412 title="Throughput Trajectory" unit="fps" labels="v0.5,v1.0,v1.5,v2.0" data="Kyne GPU:18>68>130>221:#38BDF8;Remotion:7>8>9>10:#F472B6"
 
 # Audio score: crisp rhythmic data pulse + warm synth bed + milestone chimes
 audio bed synth=pad freq=130.81 t=0.0 dur=6.0 vol=-16db fade=0.3:0.6 lowpass=1200

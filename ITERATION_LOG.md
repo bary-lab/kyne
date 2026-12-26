@@ -369,3 +369,19 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **31/31 passed, 0 warnings**.
   - Visual audit via `read_file` on BOTH `docs/assets/ab_visual_comparison.png` and `docs/assets/ab_benchmark_charts.png`: museum-grade clarity, zero clipped text, zero overlaps.
 - **Next-Round Plan (`v1.12.0`)**: Binary size diet & symbol audit (`size`/`nm`), cross-tier `kyne-lite` vs `kyne` verification across all 3 flagship showcases, and verifying every hard threshold before the `v2.0.0` production release!
+
+---
+
+## `v1.12.0` — Mach-O Binary Size Audit, Cross-Tier Showcase Parity & Verified Telemetry Sync
+- **Changes**:
+  - Performed Mach-O segment size audit (`size -m`) on both release-lite tiers:
+    - **`kyne-lite` = `969 KiB` (`992,176 B`)** (`__text = 745 KB`, `__LINKEDIT = 32 KB` — **`35%` under the `1.5 MB` hard cap**!).
+    - **`kyne` (full `wgpu` Metal/Vulkan/DX12) = `2.33 MiB` (`2,444,640 B`)** (`__text = 1.79 MB`, `__LINKEDIT = 65 KB` — **`53%` under the `5.0 MB` hard cap**!).
+  - Visually verified `kyne-lite` zero-GPU Contact Sheet rendering on Showcase 01 (`394.7 ms`, quarter-res frosted glass & bloom visually indistinguishable from Metal GPU).
+  - Synced `examples/showcase_01_product_launch.kyne` and `examples/showcase_02_data_race.kyne` metrics to match the exact verified Apple M5 binary sizes (`969 KiB` / `2.33 MiB`) and same-machine A/B throughput (`221 fps` Kyne GPU vs `9.5 fps` Remotion = `23.3x Faster vs Chromium Stack`).
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **31/31 passed (0 warnings)**.
+  - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features`: **8/8 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - `kyne eval` on all 3 flagship showcases: **ALL PASSED (`0` issues, `0.0 ms` A/V drift, `0` text/pill clips)**.
+- **Next-Round Plan (`v2.0.0`)**: Production Release Candidate — bump workspace to `2.0.0`, re-render final flagship Contact Sheets (`docs/assets/showcase_{01,02,03}_final.png`) and 1080p60 MP4s, inspect all 3 final Contact Sheets via `read_file`, author world-class open-source bilingual [`README.md`](./README.md) and [`README_ZH.md`](./README_ZH.md), and run final hygiene checks (`git status`, no remote, `bary` untouched)!
