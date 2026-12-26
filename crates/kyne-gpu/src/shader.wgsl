@@ -1,0 +1,633 @@
+// Kyne WGSL Headless GPU Compositor & Cinema Post-Processing Shaders (Metal/Vulkan/DX12)
+
+struct Uniforms {
+    width: u32,
+    height: u32,
+    mode: u32,       // 0=bg, 1=rect_sdf, 2=circle_arc, 3=line, 4=particles, 5=blit_overlay, 6=accum, 7=blur_h, 8=blur_v, 9=bloom_extract, 10=bloom_combine, 11=post_grade, 12=transition
+    blend: u32,      // 0=Normal, 1=Add, 2=Screen, 3=Multiply, 4=Overlay, 5=SoftLight
+    // Inverse transform matrix [a, b, c, d, tx, ty]
+    inv0: vec4<f32>, // (a, b, c, d)
+    inv1: vec4<f32>, // (tx, ty, px_scale, opacity)
+    // Geometry params
+    geom0: vec4<f32>, // rect: (hw, hh, radius, stroke_w) | circle: (r, start_rad, sweep_rad, stroke_w) | line: (x1,y1,x2,y2)
+    geom1: vec4<f32>, // shadow: (dx, dy, blur, has_shadow) | blur: (radius, anamorphic, thresh, intensity) | particles: (w,h,count,time)
+    // Fill params
+    fill_meta: vec4<f32>, // (fill_type 0=solid 1=linear 2=radial, angle_rad, stop_count, has_stroke)
+    stop_pos: vec4<f32>,  // up to 4 stop offsets
+    stop0: vec4<f32>,     // straight linear rgba
+    stop1: vec4<f32>,
+    stop2: vec4<f32>,
+    stop3: vec4<f32>,
+    stroke_col: vec4<f32>, // premul linear rgba
+    shadow_col: vec4<f32>, // premul linear rgba
+    // Grade / post / extra params
+    grade0: vec4<f32>, // (tone_map: 0=none 1=aces 2=agx, exp, contrast, sat)
+    grade1: vec4<f32>, // (temp, tint, vignette, grain)
+    grade2: vec4<f32>, // (chroma, letterbox_ratio, time_seed, accum_weight)
+    // Bounds clip [x0, y0, x1, y1] or overlay dims (src_w, src_h, ox, oy)
+    extra: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var<storage, read_write> fb_a: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> fb_b: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> overlay_rgba: array<u32>;
+@group(0) @binding(4) var<storage, read_write> out_rgba8: array<u32>;
+@group(0) @binding(5) var<storage, read_write> fb_c: array<vec4<f32>>;
+
+fn srgb_to_lin(c: f32) -> f32 {
+    if (c <= 0.04045) {
+        return c / 12.92;
+    }
+    return pow((c + 0.055) / 1.055, 2.4);
+}
+
+fn lin_to_srgb(c: f32) -> f32 {
+    let cl = clamp(c, 0.0, 1.0);
+    if (cl <= 0.0031308) {
+        return cl * 12.92;
+    }
+    return 1.055 * pow(cl, 1.0 / 2.4) - 0.055;
+}
+
+fn unpack_srgb_premul(packed: u32) -> vec4<f32> {
+    let r = srgb_to_lin(f32(packed & 255u) / 255.0);
+    let g = srgb_to_lin(f32((packed >> 8u) & 255u) / 255.0);
+    let b = srgb_to_lin(f32((packed >> 16u) & 255u) / 255.0);
+    let a = f32((packed >> 24u) & 255u) / 255.0;
+    return vec4<f32>(r * a, g * a, b * a, a);
+}
+
+fn pack_rgba8(lin: vec4<f32>) -> u32 {
+    let a = clamp(lin.a, 0.0, 1.0);
+    var rgb = vec3<f32>(0.0);
+    if (a > 1e-6) {
+        rgb = lin.rgb / a;
+    }
+    let r = u32(clamp(lin_to_srgb(rgb.r) * 255.0 + 0.5, 0.0, 255.0));
+    let g = u32(clamp(lin_to_srgb(rgb.g) * 255.0 + 0.5, 0.0, 255.0));
+    let b = u32(clamp(lin_to_srgb(rgb.b) * 255.0 + 0.5, 0.0, 255.0));
+    let a8 = u32(clamp(a * 255.0 + 0.5, 0.0, 255.0));
+    return r | (g << 8u) | (b << 16u) | (a8 << 24u);
+}
+
+fn blend_over(src: vec4<f32>, dst: vec4<f32>, mode: u32) -> vec4<f32> {
+    if (src.a <= 1e-6) {
+        return dst;
+    }
+    let inv_sa = 1.0 - clamp(src.a, 0.0, 1.0);
+    if (mode == 0u) {
+        return vec4<f32>(src.rgb + dst.rgb * inv_sa, src.a + dst.a * inv_sa);
+    }
+    if (mode == 1u) {
+        return vec4<f32>(src.rgb + dst.rgb, min(src.a + dst.a, 1.0));
+    }
+    if (mode == 2u) {
+        let sc = src.rgb + dst.rgb - min(src.rgb * dst.rgb, min(src.rgb, dst.rgb));
+        return vec4<f32>(sc, src.a + dst.a * inv_sa);
+    }
+    if (mode == 3u) {
+        let mc = src.rgb * dst.rgb + src.rgb * (1.0 - dst.a) + dst.rgb * inv_sa;
+        return vec4<f32>(mc, src.a + dst.a * inv_sa);
+    }
+    let sa = max(src.a, 1e-6);
+    let da = max(dst.a, 1e-6);
+    let sr = clamp(src.rgb / sa, vec3<f32>(0.0), vec3<f32>(1.0));
+    let dr = clamp(dst.rgb / da, vec3<f32>(0.0), vec3<f32>(1.0));
+    let ab = src.a * dst.a;
+    if (mode == 4u) {
+        let lo = 2.0 * sr * dr;
+        let hi = vec3<f32>(1.0) - 2.0 * (vec3<f32>(1.0) - sr) * (vec3<f32>(1.0) - dr);
+        let ov = select(hi, lo, dr < vec3<f32>(0.5));
+        return vec4<f32>(ov * ab + src.rgb * (1.0 - dst.a) + dst.rgb * inv_sa, src.a + dst.a * inv_sa);
+    }
+    let sl = (vec3<f32>(1.0) - 2.0 * sr) * dr * dr + 2.0 * sr * dr;
+    return vec4<f32>(sl * ab + src.rgb * (1.0 - dst.a) + dst.rgb * inv_sa, src.a + dst.a * inv_sa);
+}
+
+fn sample_stops(t_in: f32) -> vec4<f32> {
+    let t = clamp(t_in, 0.0, 1.0);
+    let n = u32(u.fill_meta.z);
+    var straight = u.stop0;
+    if (n >= 2u) {
+        let p0 = u.stop_pos.x;
+        let p1 = u.stop_pos.y;
+        let p2 = u.stop_pos.z;
+        let p3 = u.stop_pos.w;
+        if (t <= p0) {
+            straight = u.stop0;
+        } else if (t <= p1 || n == 2u) {
+            let f = clamp((t - p0) / max(p1 - p0, 1e-5), 0.0, 1.0);
+            straight = mix(u.stop0, u.stop1, f);
+        } else if (t <= p2 || n == 3u) {
+            let f = clamp((t - p1) / max(p2 - p1, 1e-5), 0.0, 1.0);
+            straight = mix(u.stop1, u.stop2, f);
+        } else {
+            let f = clamp((t - p2) / max(p3 - p2, 1e-5), 0.0, 1.0);
+            straight = mix(u.stop2, u.stop3, f);
+        }
+    }
+    return vec4<f32>(straight.rgb * straight.a, straight.a);
+}
+
+fn sample_fill(uv: vec2<f32>) -> vec4<f32> {
+    let kind = u32(u.fill_meta.x);
+    if (kind == 0u) {
+        return vec4<f32>(u.stop0.rgb * u.stop0.a, u.stop0.a);
+    }
+    if (kind == 1u) {
+        let ang = u.fill_meta.y;
+        let dir = vec2<f32>(cos(ang), sin(ang));
+        let t = dot(uv - vec2<f32>(0.5), dir) + 0.5;
+        return sample_stops(t);
+    }
+    let d = length((uv - vec2<f32>(0.5)) * 2.0);
+    return sample_stops(d);
+}
+
+fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - (b - vec2<f32>(r));
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+fn inv_xform(pt: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(
+        u.inv0.x * pt.x + u.inv0.z * pt.y + u.inv1.x,
+        u.inv0.y * pt.x + u.inv0.w * pt.y + u.inv1.y,
+    );
+}
+
+fn hash21(p_in: vec2<f32>) -> f32 {
+    var p = fract(p_in * vec2<f32>(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+fn aces_tonemap(x: vec3<f32>) -> vec3<f32> {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn agx_tonemap(col_in: vec3<f32>) -> vec3<f32> {
+    // Clean Blender-inspired AgX-style sigmoid filmic curve with highlight desaturation
+    let col = max(col_in, vec3<f32>(0.0));
+    let m = mat3x3<f32>(
+        vec3<f32>(0.84247906, 0.04232824, 0.04237565),
+        vec3<f32>(0.07843360, 0.87846864, 0.07843360),
+        vec3<f32>(0.07922375, 0.07916613, 0.87914297),
+    );
+    let inset = m * col;
+    let min_ev = -12.47393;
+    let max_ev = 4.026069;
+    let log2_c = clamp((log2(max(inset, vec3<f32>(1e-6))) - min_ev) / (max_ev - min_ev), vec3<f32>(0.0), vec3<f32>(1.0));
+    let x2 = log2_c * log2_c;
+    let x4 = x2 * x2;
+    let fitted = 15.5 * x4 * x2 - 40.14 * x4 * log2_c + 31.96 * x4 - 6.868 * x2 * log2_c + 0.4298 * x2 + 0.1191 * log2_c - 0.00232;
+    let inv_m = mat3x3<f32>(
+        vec3<f32>(1.19687900, -0.05289685, -0.05297163),
+        vec3<f32>(-0.09802088, 1.15190313, -0.09804345),
+        vec3<f32>(-0.09902974, -0.09896118, 1.15107367),
+    );
+    let out_srgb = clamp(inv_m * clamp(fitted, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(0.0), vec3<f32>(1.0));
+    // Return linear so final encoder applies exact sRGB OETF uniformly.
+    return vec3<f32>(srgb_to_lin(out_srgb.r), srgb_to_lin(out_srgb.g), srgb_to_lin(out_srgb.b));
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x >= u.width || gid.y >= u.height) {
+        return;
+    }
+    let idx = gid.y * u.width + gid.x;
+    let px = vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5);
+    let dims = vec2<f32>(f32(u.width), f32(u.height));
+    let uv = px / dims;
+
+    if (u.mode == 0u) {
+        // Fill background into fb_a
+        fb_a[idx] = sample_fill(uv);
+        return;
+    }
+
+    if (u.mode == 1u) {
+        // SDF Rounded Rectangle + optional shadow + stroke
+        let hw = u.geom0.x;
+        let hh = u.geom0.y;
+        let r = u.geom0.z;
+        let sw = u.geom0.w;
+        let px_scale = u.inv1.z;
+        let opacity = u.inv1.w;
+        var dst = fb_a[idx];
+
+        // Analytical drop shadow
+        if (u.geom1.w > 0.5) {
+            let sh_pt = inv_xform(px - vec2<f32>(u.geom1.x, u.geom1.y));
+            let sd = sd_rounded_box(sh_pt, vec2<f32>(hw, hh), r) * px_scale;
+            let inv_sig = 1.0 / max(u.geom1.z * 0.65, 0.5);
+            let falloff = select(exp(-0.5 * sd * inv_sig * sd * inv_sig), 1.0, sd <= 0.0);
+            let scov = falloff * opacity;
+            if (scov > 0.002) {
+                dst = blend_over(u.shadow_col * scov, dst, 0u);
+            }
+        }
+
+        let lp = inv_xform(px);
+        let d = sd_rounded_box(lp, vec2<f32>(hw, hh), r) * px_scale;
+        let fill_cov = clamp(0.5 - d, 0.0, 1.0) * opacity;
+        if (fill_cov > 1e-4) {
+            let luv = clamp((lp + vec2<f32>(hw, hh)) / max(vec2<f32>(hw * 2.0, hh * 2.0), vec2<f32>(1e-4)), vec2<f32>(0.0), vec2<f32>(1.0));
+            let col = sample_fill(luv) * fill_cov;
+            dst = blend_over(col, dst, u.blend);
+        }
+        if (u.fill_meta.w > 0.5 && sw > 0.0) {
+            let sd = abs(d) - sw * 0.5;
+            let scov = clamp(0.5 - sd, 0.0, 1.0) * opacity;
+            if (scov > 1e-4) {
+                dst = blend_over(u.stroke_col * scov, dst, u.blend);
+            }
+        }
+        fb_a[idx] = dst;
+        return;
+    }
+
+    if (u.mode == 2u) {
+        // Circle / Arc ring
+        let rad = u.geom0.x;
+        let start_rad = u.geom0.y;
+        let sweep_rad = u.geom0.z;
+        let sw = u.geom0.w;
+        let px_scale = u.inv1.z;
+        let opacity = u.inv1.w;
+        let lp = inv_xform(px);
+        let dist = length(lp);
+        var dst = fb_a[idx];
+        let ring_d = (abs(dist - rad) - sw * 0.5) * px_scale;
+        if (ring_d < 1.0) {
+            let ang = atan2(lp.y, lp.x);
+            let tau = 6.283185307;
+            var rel = ang - start_rad;
+            if (sweep_rad < 0.0) {
+                rel = start_rad - ang;
+            }
+            rel = rel - floor(rel / tau) * tau;
+            if (rel <= abs(sweep_rad)) {
+                let cov = clamp(0.5 - ring_d, 0.0, 1.0) * opacity;
+                if (cov > 1e-4) {
+                    let col = select(sample_fill(vec2<f32>(0.5)), u.stroke_col, u.fill_meta.w > 0.5);
+                    dst = blend_over(col * cov, dst, u.blend);
+                }
+            }
+        }
+        fb_a[idx] = dst;
+        return;
+    }
+
+    if (u.mode == 3u) {
+        // Anti-aliased line segment
+        let p0 = u.geom0.xy;
+        let p1 = u.geom0.zw;
+        let half_w = u.geom1.x * 0.5;
+        let opacity = u.inv1.w;
+        let v = p1 - p0;
+        let len2 = max(dot(v, v), 1e-6);
+        let t = clamp(dot(px - p0, v) / len2, 0.0, 1.0);
+        let dist = length(px - (p0 + v * t));
+        let cov = clamp(0.5 - (dist - half_w), 0.0, 1.0) * opacity;
+        if (cov > 1e-4) {
+            fb_a[idx] = blend_over(u.stroke_col * cov, fb_a[idx], u.blend);
+        }
+        return;
+    }
+
+    if (u.mode == 5u) {
+        // Composite uploaded sRGB RGBA8 overlay (from CPU vector/text/SVG/chart/image/sequence)
+        let ox = u.extra.x;
+        let oy = u.extra.y;
+        let ow = u.extra.z;
+        let oh = u.extra.w;
+        if (px.x >= ox && px.y >= oy && px.x < ox + ow && px.y < oy + oh) {
+            let sx = u32(px.x - ox);
+            let sy = u32(px.y - oy);
+            let sidx = sy * u32(ow) + sx;
+            let src = unpack_srgb_premul(overlay_rgba[sidx]) * u.inv1.w;
+            if (src.a > 1e-5) {
+                fb_a[idx] = blend_over(src, fb_a[idx], u.blend);
+            }
+        }
+        return;
+    }
+
+    if (u.mode == 6u) {
+        // Temporal accumulation: fb_b += fb_a * weight
+        let w = u.grade2.w;
+        fb_b[idx] = fb_b[idx] + fb_a[idx] * w;
+        return;
+    }
+
+    if (u.mode == 7u) {
+        // Separable Gaussian Blur Horizontal: fb_a -> fb_b (supports anamorphic scale!)
+        let radius = i32(clamp(u.geom1.x * u.geom1.y, 1.0, 48.0));
+        let sigma = max(f32(radius) * 0.45, 0.5);
+        let inv_2s2 = 0.5 / (sigma * sigma);
+        var acc = vec4<f32>(0.0);
+        var wsum = 0.0;
+        for (var dx = -radius; dx <= radius; dx = dx + 1) {
+            let sx = clamp(i32(gid.x) + dx, 0, i32(u.width) - 1);
+            let w = exp(-f32(dx * dx) * inv_2s2);
+            acc += fb_a[gid.y * u.width + u32(sx)] * w;
+            wsum += w;
+        }
+        fb_b[idx] = acc / max(wsum, 1e-5);
+        return;
+    }
+
+    if (u.mode == 8u) {
+        // Separable Gaussian Blur Vertical: fb_b -> fb_a
+        let radius = i32(clamp(u.geom1.x, 1.0, 48.0));
+        let sigma = max(f32(radius) * 0.45, 0.5);
+        let inv_2s2 = 0.5 / (sigma * sigma);
+        var acc = vec4<f32>(0.0);
+        var wsum = 0.0;
+        for (var dy = -radius; dy <= radius; dy = dy + 1) {
+            let sy = clamp(i32(gid.y) + dy, 0, i32(u.height) - 1);
+            let w = exp(-f32(dy * dy) * inv_2s2);
+            acc += fb_b[u32(sy) * u.width + gid.x] * w;
+            wsum += w;
+        }
+        fb_a[idx] = acc / max(wsum, 1e-5);
+        return;
+    }
+
+    if (u.mode == 9u) {
+        // Bloom Bright-Pass Extract: fb_a -> fb_b (soft knee highlight threshold)
+        let c = fb_a[idx];
+        let luma = dot(c.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let thresh = u.geom1.z;
+        let knee = thresh * 0.5;
+        let soft = clamp(luma - thresh + knee, 0.0, 2.0 * knee);
+        let soft_contrib = (soft * soft) / max(4.0 * knee, 1e-5);
+        let contrib = max(luma - thresh, soft_contrib) / max(luma, 1e-5);
+        fb_b[idx] = vec4<f32>(c.rgb * max(contrib, 0.0), 1.0);
+        return;
+    }
+
+    if (u.mode == 10u) {
+        // Bloom Additive Combine: fb_a += fb_b * intensity
+        let intensity = u.geom1.w;
+        let base = fb_a[idx];
+        let glow = fb_b[idx];
+        fb_a[idx] = vec4<f32>(base.rgb + glow.rgb * intensity, base.a);
+        return;
+    }
+
+    if (u.mode == 11u) {
+        // Cinema Post-Processing + Final Pack to RGBA8:
+        // Chromatic Aberration -> Exposure/Temp/Tint/Contrast/Sat -> Tone Map (ACES/AgX) -> Vignette -> Film Grain -> Letterbox
+        let chroma = u.grade2.x;
+        var col = fb_a[idx].rgb;
+        if (chroma > 1e-5) {
+            let delta = (uv - vec2<f32>(0.5)) * chroma * dims;
+            let rx = u32(clamp(i32(f32(gid.x) + delta.x), 0, i32(u.width) - 1));
+            let ry = u32(clamp(i32(f32(gid.y) + delta.y), 0, i32(u.height) - 1));
+            let bx = u32(clamp(i32(f32(gid.x) - delta.x), 0, i32(u.width) - 1));
+            let by = u32(clamp(i32(f32(gid.y) - delta.y), 0, i32(u.height) - 1));
+            col = vec3<f32>(
+                fb_a[ry * u.width + rx].r,
+                col.g,
+                fb_a[by * u.width + bx].b,
+            );
+        }
+
+        // Exposure
+        col *= u.grade0.y;
+
+        // White balance temperature & tint
+        let temp = u.grade1.x;
+        let tint = u.grade1.y;
+        col *= vec3<f32>(1.0 + temp * 0.14, 1.0 + tint * 0.10, 1.0 - temp * 0.14);
+
+        // Contrast around 0.18 middle gray
+        let contrast = u.grade0.z;
+        if (abs(contrast - 1.0) > 1e-3) {
+            col = max(vec3<f32>(0.0), (col - vec3<f32>(0.18)) * contrast + vec3<f32>(0.18));
+        }
+
+        // Saturation
+        let sat = u.grade0.w;
+        if (abs(sat - 1.0) > 1e-3) {
+            let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+            col = max(vec3<f32>(0.0), mix(vec3<f32>(luma), col, sat));
+        }
+
+        // Filmic Tone Mapping
+        let tm = u32(u.grade0.x);
+        if (tm == 1u) {
+            col = aces_tonemap(col);
+        } else if (tm == 2u) {
+            col = agx_tonemap(col);
+        }
+
+        // Smooth optical vignette
+        let vig = u.grade1.z;
+        if (vig > 1e-4) {
+            let d = length((uv - vec2<f32>(0.5)) * vec2<f32>(1.25, 1.0));
+            let v = clamp(1.0 - vig * d * d * 1.4, 0.15, 1.0);
+            col *= v;
+        }
+
+        // Subtle temporal cinema film grain
+        let grain = u.grade1.w;
+        if (grain > 1e-4) {
+            let n = hash21(vec2<f32>(f32(gid.x), f32(gid.y)) + vec2<f32>(u.grade2.z * 73.1, u.grade2.z * 19.7)) - 0.5;
+            col = max(vec3<f32>(0.0), col + vec3<f32>(n * grain));
+        }
+
+        // Anamorphic cinema letterbox matte (e.g. 2.39:1)
+        let lb = u.grade2.y;
+        if (lb > 1.0) {
+            let cur_aspect = dims.x / max(dims.y, 1.0);
+            if (lb > cur_aspect) {
+                let active_h = dims.x / lb;
+                let bar = (dims.y - active_h) * 0.5;
+                if (px.y < bar || px.y > dims.y - bar) {
+                    col = vec3<f32>(0.0);
+                }
+            }
+        }
+
+        out_rgba8[idx] = pack_rgba8(vec4<f32>(col, 1.0));
+        return;
+    }
+
+    if (u.mode == 12u) {
+        // Copy fb_b -> fb_a (used after temporal motion blur accumulation)
+        fb_a[idx] = fb_b[idx];
+        return;
+    }
+
+    if (u.mode == 13u) {
+        // Zero fb_b (reset temporal accumulation buffer)
+        fb_b[idx] = vec4<f32>(0.0);
+        return;
+    }
+
+    if (u.mode == 14u) {
+        // Bloom Blur H: fb_b -> fb_c (with anamorphic horizontal stretch!)
+        let radius = i32(clamp(u.geom1.x * u.geom1.y, 1.0, 56.0));
+        let sigma = max(f32(radius) * 0.45, 0.5);
+        let inv_2s2 = 0.5 / (sigma * sigma);
+        var acc = vec4<f32>(0.0);
+        var wsum = 0.0;
+        let step_px = select(1, 2, radius > 24);
+        for (var dx = -radius; dx <= radius; dx = dx + step_px) {
+            let sx = clamp(i32(gid.x) + dx, 0, i32(u.width) - 1);
+            let w = exp(-f32(dx * dx) * inv_2s2);
+            acc += fb_b[gid.y * u.width + u32(sx)] * w;
+            wsum += w;
+        }
+        fb_c[idx] = acc / max(wsum, 1e-5);
+        return;
+    }
+
+    if (u.mode == 15u) {
+        // Bloom Blur V: fb_c -> fb_b
+        let radius = i32(clamp(u.geom1.x, 1.0, 48.0));
+        let sigma = max(f32(radius) * 0.45, 0.5);
+        let inv_2s2 = 0.5 / (sigma * sigma);
+        var acc = vec4<f32>(0.0);
+        var wsum = 0.0;
+        let step_px = select(1, 2, radius > 24);
+        for (var dy = -radius; dy <= radius; dy = dy + step_px) {
+            let sy = clamp(i32(gid.y) + dy, 0, i32(u.height) - 1);
+            let w = exp(-f32(dy * dy) * inv_2s2);
+            acc += fb_c[u32(sy) * u.width + gid.x] * w;
+            wsum += w;
+        }
+        fb_b[idx] = acc / max(wsum, 1e-5);
+        return;
+    }
+
+    if (u.mode == 16u) {
+        // Backdrop Blur Blend: mix fb_a with blurred fb_b inside SDF rounded rect
+        let hw = u.geom0.x;
+        let hh = u.geom0.y;
+        let r = u.geom0.z;
+        let px_scale = u.inv1.z;
+        let opacity = u.inv1.w;
+        let lp = inv_xform(px);
+        let d = sd_rounded_box(lp, vec2<f32>(hw, hh), r) * px_scale;
+        let cov = clamp(0.5 - d, 0.0, 1.0) * opacity;
+        if (cov > 1e-3) {
+            fb_a[idx] = mix(fb_a[idx], fb_b[idx], cov);
+        }
+        return;
+    }
+
+    if (u.mode == 17u) {
+        // GPU Transitions on fb_a (using fb_c as snapshot):
+        // extra.x = trans_kind (0=dissolve, 1=wipe_l, 2=wipe_r, 3=wipe_u, 4=zoom_blur, 5=radial, 6=glitch), extra.y = progress (0..1)
+        let kind = u32(u.extra.x);
+        let p = clamp(u.extra.y, 0.0, 1.0);
+        if (kind == 4u) {
+            // Zoom-blur burst around center peaking at p=0.5
+            let strength = sin(p * 3.14159265) * 0.045;
+            var acc = vec4<f32>(0.0);
+            let dir = uv - vec2<f32>(0.5);
+            for (var s = 0; s < 8; s = s + 1) {
+                let f = (f32(s) / 7.0 - 0.5) * strength;
+                let suv = clamp(uv - dir * f, vec2<f32>(0.0), vec2<f32>(0.999));
+                let sx = u32(suv.x * dims.x);
+                let sy = u32(suv.y * dims.y);
+                acc += fb_c[sy * u.width + sx];
+            }
+            fb_a[idx] = acc * 0.125;
+        } else if (kind == 6u) {
+            // Digital RGB split glitch transition peaking at p=0.5
+            let str = sin(p * 3.14159265);
+            let band = floor(uv.y * 28.0);
+            let jit = (hash21(vec2<f32>(band, floor(p * 30.0))) - 0.5) * 0.06 * str;
+            let sx_r = u32(clamp((uv.x + jit * 1.4) * dims.x, 0.0, dims.x - 1.0));
+            let sx_g = u32(clamp((uv.x + jit * 0.3) * dims.x, 0.0, dims.x - 1.0));
+            let sx_b = u32(clamp((uv.x - jit * 1.2) * dims.x, 0.0, dims.x - 1.0));
+            fb_a[idx] = vec4<f32>(
+                fb_c[gid.y * u.width + sx_r].r,
+                fb_c[gid.y * u.width + sx_g].g,
+                fb_c[gid.y * u.width + sx_b].b,
+                1.0,
+            );
+        } else if (kind == 1u) {
+            // Soft feather wipe left
+            let edge = smoothstep(p - 0.08, p + 0.08, uv.x);
+            fb_a[idx] = fb_c[idx] * (1.0 - edge * (1.0 - p));
+        } else if (kind == 5u) {
+            // Radial iris wipe
+            let d = length((uv - vec2<f32>(0.5)) * vec2<f32>(dims.x / max(dims.y, 1.0), 1.0));
+            let rad = p * 1.15;
+            let m = 1.0 - smoothstep(rad - 0.08, rad + 0.08, d);
+            fb_a[idx] = fb_c[idx] * m;
+        }
+        return;
+    }
+
+    if (u.mode == 18u) {
+        // Snapshot fb_a -> fb_c (used by transitions & backdrop blur)
+        fb_c[idx] = fb_a[idx];
+        return;
+    }
+
+    if (u.mode == 19u) {
+        // Separable Blur H on fb_c -> fb_b (used for backdrop blur without overwriting fb_a)
+        let radius = i32(clamp(u.geom1.x, 1.0, 40.0));
+        let sigma = max(f32(radius) * 0.45, 0.5);
+        let inv_2s2 = 0.5 / (sigma * sigma);
+        var acc = vec4<f32>(0.0);
+        var wsum = 0.0;
+        let step_px = select(1, 2, radius > 20);
+        for (var dx = -radius; dx <= radius; dx = dx + step_px) {
+            let sx = clamp(i32(gid.x) + dx, 0, i32(u.width) - 1);
+            let w = exp(-f32(dx * dx) * inv_2s2);
+            acc += fb_c[gid.y * u.width + u32(sx)] * w;
+            wsum += w;
+        }
+        fb_b[idx] = acc / max(wsum, 1e-5);
+        return;
+    }
+
+    if (u.mode == 20u) {
+        // Separable Blur V on fb_b -> fb_c -> back to fb_b (two-step: here V reads fb_b, writes fb_c)
+        let radius = i32(clamp(u.geom1.x, 1.0, 40.0));
+        let sigma = max(f32(radius) * 0.45, 0.5);
+        let inv_2s2 = 0.5 / (sigma * sigma);
+        var acc = vec4<f32>(0.0);
+        var wsum = 0.0;
+        let step_px = select(1, 2, radius > 20);
+        for (var dy = -radius; dy <= radius; dy = dy + step_px) {
+            let sy = clamp(i32(gid.y) + dy, 0, i32(u.height) - 1);
+            let w = exp(-f32(dy * dy) * inv_2s2);
+            acc += fb_b[u32(sy) * u.width + gid.x] * w;
+            wsum += w;
+        }
+        fb_c[idx] = acc / max(wsum, 1e-5);
+        return;
+    }
+
+    if (u.mode == 21u) {
+        // Backdrop Blur Blend using fb_c (blurred result) into fb_a inside SDF rect
+        let hw = u.geom0.x;
+        let hh = u.geom0.y;
+        let r = u.geom0.z;
+        let px_scale = u.inv1.z;
+        let opacity = u.inv1.w;
+        let lp = inv_xform(px);
+        let d = sd_rounded_box(lp, vec2<f32>(hw, hh), r) * px_scale;
+        let cov = clamp(0.5 - d, 0.0, 1.0) * opacity;
+        if (cov > 1e-3) {
+            fb_a[idx] = mix(fb_a[idx], fb_c[idx], cov);
+        }
+        return;
+    }
+}

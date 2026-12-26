@@ -88,3 +88,22 @@
   - Live 1080p60 MP4+AAC Validation: 120 frames encoded at `27.4 fps` pure CPU + HW encode; `ffprobe` confirmed `h264 High 1920x1080 60/1` + `aac LC 48000Hz 2ch`; `ffmpeg -v error -i out.mp4 -f null -` passed with 0 errors.
 - **Next-Round Weaknesses to Eliminate (`v0.7.0`)**:
   - Full-frame per-pixel CPU compositing caps 1080p60 throughput at ~25–30 fps. Need the `kyne-gpu` crate (`wgpu` Metal/Vulkan/DX12) and `kyne` GPU binary (`<= 5.0 MB`) for GPU-accelerated layer compositing, SDF shapes, gradients, shadows, and WGSL post-processing shaders.
+
+---
+
+## `v0.7.0` — `wgpu 30` Metal/Vulkan/DX12 Headless GPU Compute Engine (`kyne` = `2.22 MiB`)
+- **Changes**:
+  - Created `kyne-gpu` crate using `wgpu 30` (`metal` on macOS, `dx12`/`vulkan` on Windows, `vulkan` on Linux) with unified WGSL compute shaders (`shader.wgsl`): HDR linear-light ping-pong framebuffers, SDF rounded rects/circles/arcs/lines, GPU glassmorphism frosted backdrop blur, multi-pass anamorphic HDR bloom, shutter-angle temporal accumulation, GPU transitions (wipe/radial/zoom-blur/glitch), ACES & AgX filmic tone mapping, chromatic aberration, vignette, grain, letterbox, and GPU RGBA8 packing.
+  - Added full `kyne` binary (`kyne-cli --features gpu`) with automatic Metal GPU execution and `--cpu` fallback.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **19/19 passed (0 warnings)** including live Apple M5 Metal GPU compute test.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Sizes (`release-lite` arm64):
+    - **`kyne-lite` = `871 KiB` (`892,000 B`)** (budget `<= 1.5 MB`).
+    - **`kyne` (full GPU) = `2.22 MiB` (`2,327,840 B`)** (budget `<= 5.0 MB` — less than half!).
+  - Visual Inspection (`docs/assets/v07_gpu_check.png`): glassmorphism backdrop blur, bloom halation, and CJK+Latin text look crisp, **BUT** visual inspection caught two clear defects:
+    1. Film grain added in linear space amplifies harshly in dark shadows (looks speckled/noisy on `#06080E` dark backgrounds).
+    2. Hybrid text layers allocated full 1920×1080 scratch buffers per layer + submitted separate `CommandEncoder` per pass, capping 1080p60 GPU throughput at `16.5 fps`.
+- **Next-Round Weaknesses to Eliminate (`v0.8.0`)**:
+  - Move film grain into perceptual sRGB space for silky analog micro-texture with clean deep blacks.
+  - Optimize GPU pipeline with dynamic-offset single-`CommandEncoder` submission, tight-bbox cached overlay uploads, GPU-native particles shader, and full CPU post-processing parity (ACES/AgX/bloom/vignette/grain/chroma/letterbox/transitions) in `kyne-lite`.

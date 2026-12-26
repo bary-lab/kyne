@@ -85,6 +85,10 @@ pub fn render_frames_parallel(scene: &Scene, frame_indices: &[u32]) -> Vec<Frame
     chunks_out.into_iter().flatten().collect()
 }
 
+pub fn render_single_layer_into(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
+    render_evaluated_layer(fb, ev, t);
+}
+
 fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
     let layer = &ev.layer;
     let xform = ev.world_transform;

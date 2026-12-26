@@ -32,8 +32,8 @@ fn print_help(bin_name: &str) {
         "{bin_name} {} — AI-Native Headless Programmatic Video & Motion Graphics Engine
 
 USAGE:
-  {bin_name} render <script.kyne> -o <out.mp4|out.png|out.wav> [--frame N] [--w W --h H] [--fps F] [--encoder auto|native|ffmpeg]
-  {bin_name} preview <script.kyne> -o <sheet.png> [--cols 4] [--rows 2] [--tile-w 480]
+  {bin_name} render <script.kyne> -o <out.mp4|out.png|out.wav> [--frame N] [--w W --h H] [--fps F] [--cpu] [--encoder auto|native|ffmpeg]
+  {bin_name} preview <script.kyne> -o <sheet.png> [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
   {bin_name} inspect <script.kyne>
   {bin_name} spec
   {bin_name} --version | --help",
@@ -77,6 +77,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
     let mut out = PathBuf::from("out.mp4");
     let mut frame_idx = 0u32;
     let mut encoder_backend = EncoderBackend::Auto;
+    let mut force_cpu = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -111,6 +112,9 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
                     scene.canvas.fps = v.parse().unwrap_or(scene.canvas.fps).clamp(1, 240);
                 }
             }
+            "--cpu" => {
+                force_cpu = true;
+            }
             "--encoder" => {
                 i += 1;
                 if let Some(v) = args.get(i) {
@@ -126,6 +130,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         i += 1;
     }
 
+    let _ = force_cpu;
     let t0 = Instant::now();
     let ext = out
         .extension()
@@ -163,6 +168,32 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
             audio,
             encoder_backend,
         )?;
+
+        #[cfg(feature = "gpu")]
+        if !force_cpu
+            && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
+        {
+            let adapter = gpu.adapter_name().to_string();
+            for fi in 0..total {
+                let rgb = gpu.render_frame_rgb24(&scene, fi)?;
+                enc.push_rgb24_frame(&rgb)?;
+            }
+            enc.finish()?;
+            let elapsed = t0.elapsed().as_secs_f64();
+            eprintln!(
+                "encoded {} frames ({}x{} @{}fps, GPU: {}) -> {} in {:.2}s ({:.1} fps)",
+                total,
+                scene.canvas.width,
+                scene.canvas.height,
+                scene.canvas.fps,
+                adapter,
+                out.display(),
+                elapsed,
+                total as f64 / elapsed.max(1e-4)
+            );
+            return Ok(());
+        }
+
         let batch_size = std::thread::available_parallelism()
             .map(|n| n.get() * 2)
             .unwrap_or(8)
@@ -181,7 +212,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         enc.finish()?;
         let elapsed = t0.elapsed().as_secs_f64();
         eprintln!(
-            "encoded {} frames ({}x{} @{}fps) -> {} in {:.2}s ({:.1} fps)",
+            "encoded {} frames ({}x{} @{}fps, CPU) -> {} in {:.2}s ({:.1} fps)",
             total,
             scene.canvas.width,
             scene.canvas.height,
@@ -189,6 +220,24 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
             out.display(),
             elapsed,
             total as f64 / elapsed.max(1e-4)
+        );
+        return Ok(());
+    }
+
+    #[cfg(feature = "gpu")]
+    if !force_cpu
+        && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
+    {
+        let fb = gpu.render_frame_fb(&scene, frame_idx)?;
+        fb.save_png(&out)?;
+        eprintln!(
+            "rendered frame {} ({}x{}, GPU: {}) -> {} in {:.1} ms",
+            frame_idx,
+            fb.width,
+            fb.height,
+            gpu.adapter_name(),
+            out.display(),
+            t0.elapsed().as_secs_f64() * 1000.0
         );
         return Ok(());
     }
@@ -213,6 +262,7 @@ fn cmd_preview(args: &[String]) -> Result<(), String> {
     let mut cols = 4u32;
     let mut rows = 2u32;
     let mut tile_w = 480u32;
+    let mut force_cpu = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -241,11 +291,15 @@ fn cmd_preview(args: &[String]) -> Result<(), String> {
                     tile_w = v.parse().unwrap_or(tile_w).max(64);
                 }
             }
+            "--cpu" => {
+                force_cpu = true;
+            }
             _ => {}
         }
         i += 1;
     }
 
+    let _ = force_cpu;
     let count = (cols * rows) as usize;
     let total = scene.total_frames();
     let indices: Vec<u32> = (0..count)
@@ -259,6 +313,19 @@ fn cmd_preview(args: &[String]) -> Result<(), String> {
         .collect();
 
     let t0 = Instant::now();
+    #[cfg(feature = "gpu")]
+    let frames = if !force_cpu
+        && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
+    {
+        let mut out_frames = Vec::with_capacity(indices.len());
+        for &fi in &indices {
+            out_frames.push(gpu.render_frame_fb(&scene, fi)?);
+        }
+        out_frames
+    } else {
+        render_frames_parallel(&scene, &indices)
+    };
+    #[cfg(not(feature = "gpu"))]
     let frames = render_frames_parallel(&scene, &indices);
     let sheet = FrameBuffer::build_contact_sheet(
         &frames,
