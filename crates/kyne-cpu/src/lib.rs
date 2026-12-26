@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod charts;
 pub mod compositor;
 pub mod framebuffer;
 pub mod post;

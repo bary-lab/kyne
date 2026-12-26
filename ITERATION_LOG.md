@@ -126,3 +126,21 @@
   - Visual Inspection (`docs/assets/v08_gpu_check.png`): obsidian velvet blacks, zero grain snow, silky glowing bokeh behind frosted glass, razor-sharp bilingual typography.
 - **Next-Round Weaknesses to Eliminate (`v0.9.0`)**:
   - `chart` layers are parsed by DSL but not yet rendered. Need editorial-grade animated charts (`bar_race` with smooth rank swapping, `line`, `area`, `donut`, `kpi` rolling counter) with tabular numerals, gridlines, value pills, and timeline scrubbers.
+
+---
+
+## `v0.9.0` — Editorial Dynamic Data Visualization Engine (`BarRace`, `Line`, `Area`, `Donut`, `KPI`)
+- **Changes**:
+  - Built pure-functional animated chart renderer (`kyne-cpu::charts`) seamlessly available in both `kyne-lite` and `kyne` GPU:
+    - `bar_race`: Hermite-smoothed values, pairwise sigmoid continuous rank swapping (butter-smooth overtakes at arbitrary seek times), dynamic nice-ceil gridlines, gradient pill bars with glowing leading-edge caps, tabular monospace counters, milestone watermark, and timeline scrubber.
+    - `line` / `area`: Smooth left-to-right curve reveal, translucent vertical gradient area fill, glowing live cursor dot & callout labels.
+    - `donut` & `kpi`: Eased segmented radial arcs with legends and rolling tabular KPI readouts.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace`: **20/20 passed (0 warnings)**.
+  - `cargo clippy --workspace --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Sizes (`release-lite` arm64):
+    - **`kyne-lite` = `887 KiB` (`908,624 B`)** (budget `<= 1.5 MB`).
+    - **`kyne` (full GPU) = `2.24 MiB` (`2,344,464 B`)** (budget `<= 5.0 MB`).
+  - Visual Inspection (`docs/assets/v09_chart_sheet.png`, rendered 4-frame 1080p sheet in `291 ms`): smooth rank overtaking, crisp bilingual labels, gradient bars look great; noted minor polish items for `v1.3.0` (unify decimal formatting on ticks/values, slightly larger tick labels & extra bottom margin below timeline scrubber).
+- **Next-Round Weaknesses to Eliminate (`v0.10.0`)**:
+  - Need seamless `bary` 3D sequence ingestion enhancements (bilinear frame cross-fade interpolation for silky 30fps→60fps motion, optional depth/vignette integration, cinema lower-third & kinetic subtitle helper) and real 3D cinema frames rendered read-only via `bary`.

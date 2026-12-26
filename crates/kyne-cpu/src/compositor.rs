@@ -1,4 +1,5 @@
 use crate::assets::{list_sequence_frames, load_cached_image};
+use crate::charts::draw_chart_layer;
 use crate::framebuffer::{FrameBuffer, blur_framebuffer};
 use crate::post::{apply_cpu_post_grade, apply_cpu_transitions};
 use kyne_core::{
@@ -385,7 +386,30 @@ fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
                 }
             }
         }
-        _ => {}
+        LayerKind::Chart {
+            chart_kind,
+            w,
+            h,
+            title,
+            unit,
+            series,
+            time_labels,
+        } => {
+            draw_chart_layer(
+                fb,
+                xform,
+                *chart_kind,
+                *w,
+                *h,
+                title,
+                unit,
+                series,
+                time_labels,
+                ev.local_progress,
+                opacity,
+                layer.blend,
+            );
+        }
     }
 }
 
@@ -481,6 +505,46 @@ fn draw_rounded_rect_shadow(
             }
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_rounded_rect_direct(
+    fb: &mut FrameBuffer,
+    cx: f32,
+    cy: f32,
+    w: f32,
+    h: f32,
+    radius: f32,
+    fill: &Fill,
+    stroke: Option<Stroke>,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    draw_rounded_rect_xform(
+        fb,
+        Affine2D::translate(cx, cy),
+        w,
+        h,
+        radius,
+        fill,
+        stroke,
+        opacity,
+        blend,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn draw_line_direct(
+    fb: &mut FrameBuffer,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    stroke: Stroke,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    draw_line(fb, x1, y1, x2, y2, stroke, opacity, blend);
 }
 
 #[allow(clippy::too_many_arguments)]
