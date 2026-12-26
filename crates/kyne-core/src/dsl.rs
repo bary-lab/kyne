@@ -1,8 +1,8 @@
 use crate::color::{BlendMode, Fill, Rgba8};
 use crate::scene::{
     AnimTrack, AudioSynthKind, AudioTrack, ChartKind, ChartSeries, Easing, EnterExit, FitMode,
-    GridStyle, Layer, LayerKind, ParticlesConfig, Scene, Shadow, Stroke, TextAlign, ToneMap,
-    Transition, TransitionKind,
+    GridStyle, Layer, LayerKind, ParticlesConfig, Scene, Shadow, Stroke, TextAlign, TextStagger,
+    ToneMap, Transition, TransitionKind,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -683,6 +683,23 @@ fn parse_text(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
     let reveal = f32_kv(&kv, "reveal", 1.0)
         .map_err(|message| ParseError { line, message })?
         .clamp(0.0, 1.0);
+    let stagger = match kv
+        .get("stagger")
+        .copied()
+        .unwrap_or("none")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "char" | "chars" | "letter" => TextStagger::Char,
+        "word" | "words" => TextStagger::Word,
+        "mask" | "clip" | "baseline" => TextStagger::Mask,
+        _ => TextStagger::None,
+    };
+    let karaoke = f32_kv(&kv, "karaoke", 0.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.0, 1.0);
+    let highlight = kv.get("highlight").and_then(|v| Fill::parse(v));
+    let glow = kv.get("glow").and_then(|v| parse_glow(v));
     let mut layer = Layer::new(
         id,
         LayerKind::Text {
@@ -698,10 +715,36 @@ fn parse_text(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
             mono,
             tabular,
             reveal,
+            stagger,
+            karaoke,
+            highlight,
+            glow,
         },
     );
     apply_common_layer_attrs(&mut layer, &kv, line)?;
     Ok(layer)
+}
+
+fn parse_glow(raw: &str) -> Option<Shadow> {
+    let (a, b) = raw.split_once(':')?;
+    if let Ok(r) = a.trim().parse::<f32>() {
+        let color = Rgba8::parse_hex(b.trim())?;
+        Some(Shadow {
+            dx: 0.0,
+            dy: 0.0,
+            blur: r.clamp(1.0, 80.0),
+            color,
+        })
+    } else {
+        let color = Rgba8::parse_hex(a.trim())?;
+        let r = b.trim().parse::<f32>().ok()?;
+        Some(Shadow {
+            dx: 0.0,
+            dy: 0.0,
+            blur: r.clamp(1.0, 80.0),
+            color,
+        })
+    }
 }
 
 fn parse_svg(tokens: &[String], line: usize) -> Result<Layer, ParseError> {

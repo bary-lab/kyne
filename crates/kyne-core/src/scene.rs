@@ -242,6 +242,16 @@ pub struct EnterExit {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum TextStagger {
+    #[default]
+    None,
+    Char,
+    Word,
+    Mask,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GridStyle {
     #[default]
     Dots,
@@ -285,6 +295,14 @@ pub enum LayerKind {
         mono: bool,
         tabular: bool,
         reveal: f32,
+        #[serde(default)]
+        stagger: TextStagger,
+        #[serde(default)]
+        karaoke: f32,
+        #[serde(default)]
+        highlight: Option<Fill>,
+        #[serde(default)]
+        glow: Option<Shadow>,
     },
     Svg {
         w: f32,

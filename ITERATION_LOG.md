@@ -442,3 +442,15 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **31/31 passed, 0 warnings**.
   - Visual Inspection (`read_file` on 3-panel preview rendered in `175.7 ms`): silky domain-warped aurora gradients, crisp dot-matrix, major/minor blueprint gridlines, and smooth vanishing-horizon 3D perspective floor grid.
 - **Next-Round Plan (`v2.4.0`)**: Broadcast **Kinetic Typography Engine** — per-character & per-word staggered spring rise (`stagger=char|word`), karaoke live word highlight sweep (`highlight=#HEX`, `karaoke=0..1`), masked baseline clip reveal, and optical text glow!
+
+---
+
+## `v2.4.0` — Broadcast Kinetic Typography Engine (Word/Char Spring Stagger, Baseline Mask Wipe, Karaoke Sweep & Neon Glow)
+- **Changes**:
+  - Added `TextStagger` (`None`, `Char`, `Word`, `Mask`) to `LayerKind::Text` enabling Apple Keynote/Linear-style per-character and per-word (including CJK ideograph-aware) staggered spring rises and hard-clipped editorial baseline mask wipes (`stagger=char|word|mask`).
+  - Added live animatable **Karaoke Word Sweep** (`karaoke=0..1`, `highlight=FILL`, `anim id.karaoke`) with active-word micro-bounce and selective neon glow tracking only highlighted words.
+  - Added additive **Optical Text Glow** (`glow=RADIUS:#HEX`) composited via `BlendMode::Screen` with automatic tight-bbox padding and GPU overlay cache hashing.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` & `clippy --all-targets`: **31/31 passed, 0 warnings** (including `< 1,000`-token `KYNE_SPEC`).
+  - Visual Inspection (`read_file` on 6-frame `v24_kinetic_typo.png`, rendered in `173.7 ms`): crisp word-by-word spring rise, razor-sharp baseline mask clipping, and clean CJK+Latin karaoke sweep.
+- **Next-Round Plan (`v2.5.0`)**: **After Effects-Grade SVG Trim Paths (`trim_start` / `trim_end`) + Procedural Vector Shape Layers (`poly` / `star`)** — enabling progressive draw-on circuit pipelines, signature reveals, glowing leading-tip strokes, and animated polygons/stars!

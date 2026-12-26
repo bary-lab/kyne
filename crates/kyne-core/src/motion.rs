@@ -530,9 +530,17 @@ fn apply_tracks_to_layer(tracks: &[AnimTrack], t: f32, layer: &mut Layer) {
                 *arc_sweep_deg = v;
             }
         }
-        LayerKind::Text { reveal, size, .. } => {
+        LayerKind::Text {
+            reveal,
+            karaoke,
+            size,
+            ..
+        } => {
             if let Some(v) = eval_property_tracks(tracks, &id, "reveal", t) {
                 *reveal = v.clamp(0.0, 1.0);
+            }
+            if let Some(v) = eval_property_tracks(tracks, &id, "karaoke", t) {
+                *karaoke = v.clamp(0.0, 1.0);
             }
             if let Some(v) = eval_property_tracks(tracks, &id, "size", t) {
                 *size = v.max(4.0);

@@ -18,7 +18,7 @@ STROKE: `#HEX:WIDTH`.
 - `rect ID w=PX h=PX r=RADIUS fill=FILL [stroke=STROKE]`
 - `circle ID r=RADIUS fill=FILL [stroke=STROKE] [arc_start=-90] [arc=360]`
 - `line ID x=X1 y=Y1 x2=X2 y2=Y2 stroke=STROKE`
-- `text ID "UTF-8/CJK" size=PX [weight=100..900] [fill=FILL] [align=left|center|right] [tracking=PX] [lh=1.25] [max_w=PX] [mono=true] [tabular=true] [reveal=0..1]`
+- `text ID "UTF-8/CJK" size=PX [weight=100..900] [fill=FILL] [align=left|center|right] [tracking=PX] [lh=1.25] [max_w=PX] [mono=true] [tabular=true] [reveal=0..1] [stagger=char|word|mask] [karaoke=0..1] [highlight=FILL] [glow=R:#HEX]`
 - `svg ID path="M..."|src="<svg>..." w=PX h=PX [fill=FILL] [stroke=STROKE]`
 - `image ID src="file.png" w=PX h=PX [r=0] [fit=cover|contain|stretch]`
 - `seq ID dir="bary_frames" [fps=30] [loop=true] [speed=1] w=PX h=PX [r=0] [fit=cover|contain]`
@@ -30,7 +30,7 @@ STROKE: `#HEX:WIDTH`.
 
 ## Animation, Transitions & Audio
 - `anim ID.PROP FROM -> TO t=S..E [ease=linear|in_quad|out_quad|out_cubic|in_out_cubic|out_expo|out_back|in_out_sine|bezier(x1,y1,x2,y2)|spring(stiff,damp,mass)]`
-  Props: `x,y,scale,sx,sy,rot,opacity,blur,reveal,arc,zoom,shake,exp,bloom`.
+  Props: `x,y,scale,sx,sy,rot,opacity,blur,reveal,karaoke,arc,zoom,shake,exp,bloom`.
 - `trans ID type=dissolve|wipe_left|wipe_right|wipe_up|slide_left|zoom_blur|radial|glitch t=S..E [layer=ID]`
 - `audio ID [src="f.wav"|synth=sub_hit|whoosh|chime|click|pad|pulse|riser|arp] [t=0] [dur=SEC] [freq=220] [vol=-6db] [pan=0] [fade=IN:OUT] [lowpass=HZ] [highpass=HZ]`
 

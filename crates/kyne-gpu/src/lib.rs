@@ -1244,6 +1244,9 @@ fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
             size,
             weight,
             reveal,
+            stagger,
+            karaoke,
+            glow,
             ..
         } => {
             1u8.hash(&mut h);
@@ -1251,6 +1254,9 @@ fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
             size.to_bits().hash(&mut h);
             weight.hash(&mut h);
             reveal.to_bits().hash(&mut h);
+            (*stagger as u8).hash(&mut h);
+            karaoke.to_bits().hash(&mut h);
+            glow.is_some().hash(&mut h);
             Some(h.finish())
         }
         LayerKind::Svg { source, w, h: hh, .. } => {

@@ -4,7 +4,7 @@ use crate::framebuffer::{FrameBuffer, blur_framebuffer};
 use crate::post::{apply_cpu_post_grade, apply_cpu_transitions};
 use kyne_core::{
     Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, GridStyle, LayerKind, LinearRgba, Rgba8,
-    Scene, Shadow, Stroke, evaluate_scene,
+    Scene, Shadow, Stroke, TextStagger, evaluate_scene,
 };
 use kyne_vector::{
     CoverageMask, FillRule, TextStyle, layout_text, parse_svg_source, rasterize_path,
@@ -177,6 +177,8 @@ fn estimate_layer_screen_bounds(
             font,
             mono,
             tabular,
+            stagger,
+            glow,
             ..
         } => {
             if content.is_empty() {
@@ -194,7 +196,14 @@ fn estimate_layer_screen_bounds(
                 tabular: *tabular,
             };
             let m = layout_text(content, &style, false);
-            (m.min_x - *size * 0.25, m.min_y - *size * 0.25, m.max_x + *size * 0.25, m.max_y + *size * 0.25)
+            let extra_y = if *stagger != TextStagger::None { *size * 0.9 } else { 0.0 };
+            let glow_pad = glow.map_or(0.0, |g| g.blur * 2.5 + 8.0);
+            (
+                m.min_x - *size * 0.25 - glow_pad,
+                m.min_y - *size * 0.30 - glow_pad,
+                m.max_x + *size * 0.25 + glow_pad,
+                m.max_y + *size * 0.25 + extra_y + glow_pad,
+            )
         }
         LayerKind::Svg { w, h, .. }
         | LayerKind::Image { w, h, .. }
@@ -325,6 +334,10 @@ fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
             mono,
             tabular,
             reveal,
+            stagger,
+            karaoke,
+            highlight,
+            glow,
         } => {
             let style = TextStyle {
                 size: *size,
@@ -344,8 +357,12 @@ fn render_evaluated_layer(fb: &mut FrameBuffer, ev: &EvaluatedLayer, t: f32) {
                 &style,
                 fill,
                 layer.shadow,
+                *glow,
                 layer.blur,
                 *reveal,
+                *stagger,
+                *karaoke,
+                highlight.as_ref(),
                 opacity,
                 layer.blend,
             );
@@ -1128,8 +1145,12 @@ fn draw_text_layer(
     style: &TextStyle<'_>,
     fill: &Fill,
     shadow: Option<Shadow>,
+    glow: Option<Shadow>,
     blur: f32,
     reveal: f32,
+    stagger: TextStagger,
+    karaoke: f32,
+    highlight: Option<&Fill>,
     opacity: f32,
     blend: BlendMode,
 ) {
@@ -1143,8 +1164,9 @@ fn draw_text_layer(
 
     if is_axis_aligned && uniform_scale && blur <= 0.5 {
         let scale = xform.a;
+        let eff_size = style.size * scale;
         let scaled_style = TextStyle {
-            size: style.size * scale,
+            size: eff_size,
             weight: style.weight,
             align: style.align,
             tracking: style.tracking * scale,
@@ -1155,30 +1177,60 @@ fn draw_text_layer(
             tabular: style.tabular,
         };
         let layout = layout_text(content, &scaled_style, true);
+        let word_map = compute_word_indices(&layout.glyphs);
+        let total_words = word_map.iter().copied().max().unwrap_or(0) + 1;
         let grad_min_x = xform.tx + layout.min_x;
         let grad_min_y = xform.ty + layout.min_y;
         let grad_w = (layout.max_x - layout.min_x).max(1.0);
         let grad_h = (layout.max_y - layout.min_y).max(1.0);
         let total_chars = layout.total_chars.max(1) as f32;
 
+        let glyph_kinematics = |idx: usize, g: &kyne_vector::PositionedGlyph| -> (f32, f32, Option<i32>, bool) {
+            let (unit_idx, unit_total) = match stagger {
+                TextStagger::Word => (word_map.get(idx).copied().unwrap_or(0), total_words.max(1) as f32),
+                _ => (g.char_index, total_chars),
+            };
+            let (rev_alpha, rise_dy) = kinetic_reveal(unit_idx, unit_total, reveal, stagger, eff_size);
+            let clip_bottom = if stagger == TextStagger::Mask {
+                Some((xform.ty + g.baseline_y + eff_size * 0.24).round() as i32)
+            } else {
+                None
+            };
+            let mut k_active = false;
+            let mut k_pop_dy = 0.0f32;
+            if karaoke > 1e-4 && highlight.is_some() {
+                let w_pos = word_map.get(idx).copied().unwrap_or(0) as f32 / total_words.max(1) as f32;
+                let w_step = 1.0 / total_words.max(1) as f32;
+                if karaoke >= w_pos + w_step * 0.15 {
+                    k_active = true;
+                    let local_k = ((karaoke - w_pos) / w_step.max(0.05)).clamp(0.0, 1.0);
+                    if local_k < 1.0 {
+                        k_pop_dy = -(local_k * std::f32::consts::PI).sin() * (eff_size * 0.09);
+                    }
+                }
+            }
+            (rev_alpha, rise_dy + k_pop_dy, clip_bottom, k_active)
+        };
+
         // Optional crisp drop shadow
         if let Some(sh) = shadow {
             let sh_fill = Fill::solid(sh.color);
             if sh.blur > 0.8 {
                 let mut sh_buf = FrameBuffer::new(fb.width, fb.height);
-                for g in &layout.glyphs {
-                    let rev_alpha = glyph_reveal_alpha(g.char_index, total_chars, reveal);
+                for (gi, g) in layout.glyphs.iter().enumerate() {
+                    let (rev_alpha, dy_off, clip_bot, _) = glyph_kinematics(gi, g);
                     if rev_alpha <= 1e-4 {
                         continue;
                     }
                     if let Some(ref mask) = g.mask {
                         let dx = (xform.tx + g.x + sh.dx).floor() as i32 + mask.x;
-                        let dy = (xform.ty + g.baseline_y + sh.dy).round() as i32 + mask.y;
-                        blit_mask_with_fill(
+                        let dy = (xform.ty + g.baseline_y + dy_off + sh.dy).round() as i32 + mask.y;
+                        blit_mask_clipped(
                             &mut sh_buf,
                             mask,
                             dx,
                             dy,
+                            clip_bot,
                             &sh_fill,
                             grad_min_x,
                             grad_min_y,
@@ -1192,19 +1244,20 @@ fn draw_text_layer(
                 blur_framebuffer(&mut sh_buf, sh.blur);
                 composite_over(fb, &sh_buf, BlendMode::Normal);
             } else {
-                for g in &layout.glyphs {
-                    let rev_alpha = glyph_reveal_alpha(g.char_index, total_chars, reveal);
+                for (gi, g) in layout.glyphs.iter().enumerate() {
+                    let (rev_alpha, dy_off, clip_bot, _) = glyph_kinematics(gi, g);
                     if rev_alpha <= 1e-4 {
                         continue;
                     }
                     if let Some(ref mask) = g.mask {
                         let dx = (xform.tx + g.x + sh.dx).floor() as i32 + mask.x;
-                        let dy = (xform.ty + g.baseline_y + sh.dy).round() as i32 + mask.y;
-                        blit_mask_with_fill(
+                        let dy = (xform.ty + g.baseline_y + dy_off + sh.dy).round() as i32 + mask.y;
+                        blit_mask_clipped(
                             fb,
                             mask,
                             dx,
                             dy,
+                            clip_bot,
                             &sh_fill,
                             grad_min_x,
                             grad_min_y,
@@ -1218,20 +1271,54 @@ fn draw_text_layer(
             }
         }
 
-        for g in &layout.glyphs {
-            let rev_alpha = glyph_reveal_alpha(g.char_index, total_chars, reveal);
+        // Optional additive optical neon text glow (on karaoke lines, glow tracks highlighted words!)
+        if let Some(gl) = glow {
+            let gl_fill = Fill::solid(gl.color);
+            let mut gl_buf = FrameBuffer::new(fb.width, fb.height);
+            for (gi, g) in layout.glyphs.iter().enumerate() {
+                let (rev_alpha, dy_off, clip_bot, k_active) = glyph_kinematics(gi, g);
+                if rev_alpha <= 1e-4 || (karaoke > 1e-4 && highlight.is_some() && !k_active) {
+                    continue;
+                }
+                if let Some(ref mask) = g.mask {
+                    let dx = (xform.tx + g.x).floor() as i32 + mask.x;
+                    let dy = (xform.ty + g.baseline_y + dy_off).round() as i32 + mask.y;
+                    blit_mask_clipped(
+                        &mut gl_buf,
+                        mask,
+                        dx,
+                        dy,
+                        clip_bot,
+                        &gl_fill,
+                        grad_min_x,
+                        grad_min_y,
+                        grad_w,
+                        grad_h,
+                        opacity * rev_alpha,
+                        BlendMode::Normal,
+                    );
+                }
+            }
+            blur_framebuffer(&mut gl_buf, gl.blur.max(1.5));
+            composite_over(fb, &gl_buf, BlendMode::Screen);
+        }
+
+        for (gi, g) in layout.glyphs.iter().enumerate() {
+            let (rev_alpha, dy_off, clip_bot, k_active) = glyph_kinematics(gi, g);
             if rev_alpha <= 1e-4 {
                 continue;
             }
+            let active_fill = if k_active { highlight.unwrap_or(fill) } else { fill };
             if let Some(ref mask) = g.mask {
                 let dx = (xform.tx + g.x).floor() as i32 + mask.x;
-                let dy = (xform.ty + g.baseline_y).round() as i32 + mask.y;
-                blit_mask_with_fill(
+                let dy = (xform.ty + g.baseline_y + dy_off).round() as i32 + mask.y;
+                blit_mask_clipped(
                     fb,
                     mask,
                     dx,
                     dy,
-                    fill,
+                    clip_bot,
+                    active_fill,
                     grad_min_x,
                     grad_min_y,
                     grad_w,
@@ -1244,7 +1331,9 @@ fn draw_text_layer(
     } else {
         // General path: render into local buffer, optionally blur, then affine-sample into fb.
         let layout = layout_text(content, style, true);
-        let pad = (blur * 2.0 + 16.0).ceil() as i32;
+        let word_map = compute_word_indices(&layout.glyphs);
+        let total_words = word_map.iter().copied().max().unwrap_or(0) + 1;
+        let pad = (blur * 2.0 + style.size * 0.9 + 16.0).ceil() as i32;
         let lx0 = layout.min_x.floor() as i32 - pad;
         let ly0 = layout.min_y.floor() as i32 - pad;
         let lw = ((layout.max_x.ceil() as i32 + pad) - lx0).clamp(1, 4096) as u32;
@@ -1253,20 +1342,32 @@ fn draw_text_layer(
         let total_chars = layout.total_chars.max(1) as f32;
         let grad_w = (layout.max_x - layout.min_x).max(1.0);
         let grad_h = (layout.max_y - layout.min_y).max(1.0);
-        for g in &layout.glyphs {
-            let rev_alpha = glyph_reveal_alpha(g.char_index, total_chars, reveal);
+        for (gi, g) in layout.glyphs.iter().enumerate() {
+            let (unit_idx, unit_total) = match stagger {
+                TextStagger::Word => (word_map.get(gi).copied().unwrap_or(0), total_words.max(1) as f32),
+                _ => (g.char_index, total_chars),
+            };
+            let (rev_alpha, dy_off) = kinetic_reveal(unit_idx, unit_total, reveal, stagger, style.size);
             if rev_alpha <= 1e-4 {
                 continue;
             }
+            let active_fill = if karaoke > 1e-4
+                && let Some(hl) = highlight
+                && karaoke >= (word_map.get(gi).copied().unwrap_or(0) as f32 / total_words.max(1) as f32) + 0.02
+            {
+                hl
+            } else {
+                fill
+            };
             if let Some(ref mask) = g.mask {
                 let dx = g.x.floor() as i32 + mask.x - lx0;
-                let dy = g.baseline_y.round() as i32 + mask.y - ly0;
+                let dy = (g.baseline_y + dy_off).round() as i32 + mask.y - ly0;
                 blit_mask_with_fill(
                     &mut local_fb,
                     mask,
                     dx,
                     dy,
-                    fill,
+                    active_fill,
                     layout.min_x - lx0 as f32,
                     layout.min_y - ly0 as f32,
                     grad_w,
@@ -1280,6 +1381,114 @@ fn draw_text_layer(
             blur_framebuffer(&mut local_fb, blur);
         }
         blit_framebuffer_xform(fb, &local_fb, xform, lx0 as f32, ly0 as f32, opacity, blend);
+    }
+}
+
+fn compute_word_indices(glyphs: &[kyne_vector::PositionedGlyph]) -> Vec<usize> {
+    let mut out = Vec::with_capacity(glyphs.len());
+    let mut word_idx = 0usize;
+    let mut prev_space = true;
+    for g in glyphs {
+        if g.ch.is_whitespace() {
+            prev_space = true;
+            out.push(word_idx);
+        } else if kyne_vector::is_cjk_char(g.ch) {
+            if !prev_space {
+                word_idx += 1;
+            }
+            out.push(word_idx);
+            word_idx += 1;
+            prev_space = true;
+        } else {
+            if prev_space && !out.is_empty() {
+                word_idx += 1;
+            }
+            prev_space = false;
+            out.push(word_idx);
+        }
+    }
+    out
+}
+
+#[inline]
+fn kinetic_reveal(
+    unit_idx: usize,
+    total_units: f32,
+    reveal: f32,
+    stagger: TextStagger,
+    size_px: f32,
+) -> (f32, f32) {
+    if reveal >= 0.999 {
+        return (1.0, 0.0);
+    }
+    if stagger == TextStagger::None {
+        return (glyph_reveal_alpha(unit_idx, total_units, reveal), 0.0);
+    }
+    let frac = unit_idx as f32 / total_units.max(1.0);
+    let span = (2.4 / total_units.max(1.0)).clamp(0.18, 0.48);
+    let p = ((reveal * (1.0 + span) - frac) / span).clamp(0.0, 1.0);
+    if p <= 1e-4 {
+        return (0.0, size_px * 0.85);
+    }
+    // Apple Keynote / Linear cubic-out spring settle
+    let inv = 1.0 - p;
+    let ease = 1.0 - inv * inv * inv;
+    let lift = match stagger {
+        TextStagger::Mask => (1.0 - ease) * (size_px * 0.92),
+        _ => (1.0 - ease) * (size_px * 0.42),
+    };
+    let alpha = match stagger {
+        TextStagger::Mask => (p * 3.0).clamp(0.0, 1.0),
+        _ => ease,
+    };
+    (alpha, lift)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blit_mask_clipped(
+    fb: &mut FrameBuffer,
+    mask: &CoverageMask,
+    dst_x: i32,
+    dst_y: i32,
+    clip_bottom_y: Option<i32>,
+    fill: &Fill,
+    grad_min_x: f32,
+    grad_min_y: f32,
+    grad_w: f32,
+    grad_h: f32,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    let Some(max_py) = clip_bottom_y else {
+        blit_mask_with_fill(
+            fb, mask, dst_x, dst_y, fill, grad_min_x, grad_min_y, grad_w, grad_h, opacity, blend,
+        );
+        return;
+    };
+    let inv_w = 1.0 / grad_w.max(1.0);
+    let inv_h = 1.0 / grad_h.max(1.0);
+    let mw = mask.width as usize;
+    let mh = mask.height as usize;
+    for my in 0..mh {
+        let py = dst_y + my as i32;
+        if py < 0 || py >= fb.height as i32 || py > max_py {
+            continue;
+        }
+        let v = ((py as f32 + 0.5 - grad_min_y) * inv_h).clamp(0.0, 1.0);
+        let row = &mask.alpha[my * mw..(my + 1) * mw];
+        for (mx, &a) in row.iter().enumerate() {
+            if a <= 1e-4 {
+                continue;
+            }
+            let px = dst_x + mx as i32;
+            if px < 0 || px >= fb.width as i32 {
+                continue;
+            }
+            let u = ((px as f32 + 0.5 - grad_min_x) * inv_w).clamp(0.0, 1.0);
+            let optical = if a > 0.01 && a < 0.99 { a.powf(0.90) } else { a };
+            let col = fill.sample_uv(u, v).scale_alpha(optical * opacity);
+            fb.blend_pixel(px, py, col, blend);
+        }
     }
 }
 
