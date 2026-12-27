@@ -399,7 +399,7 @@
   - **Same-machine A/B performance (Apple M5, 1080p60 180f)**: **`220.6 fps` (`0.816 s`, `222.7 MB` RSS)** — **`23.3×` faster**, **`11.7×` less RAM**, **`13.5×` faster cold start**, and **`392.6×` smaller** than **Remotion 4** (`9.5 fps`, `2,614 MB` RSS, `915 MiB`); even `969 KiB` pure-CPU `kyne-lite` (`27.4 fps`) beats Remotion by **`2.88×`**!
   - **AI-Native Closed Loop**: `< 1,000`-token `KYNE_SPEC` (tested), Slim 5-tool MCP stdio JSON-RPC server `< 1,000`-token schema (tested + stdio fuzzed), deterministic 5-axis `eval --autofix` (tested + all 3 flagship showcases pass with `0` issues).
   - **Tests & Lints**: `RUSTFLAGS="-D warnings" cargo test --workspace` (**31/31 passed**), `cargo test -p kyne-cli --no-default-features` (**8/8 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
-  - **Strict Local-Only & Isolation Compliance**: `25` clean local annotated tags (`v0.1.0` through `v2.0.0`), zero git remotes, zero pushes, zero modifications to `/Users/shuai/Desktop/FE/WorkSpace/bary`.
+  - **Strict Local-Only & Isolation Compliance**: `25` clean local annotated tags (`v0.1.0` through `v2.0.0`), zero git remotes, zero pushes, zero modifications to sibling `../bary`.
 
 ---
 
@@ -587,7 +587,7 @@
   - **All 5 Flagship 360-Frame 60fps Showcases**: `105–192 fps` end-to-end H.264/HEVC+AAC (`137–208 fps` pure GPU), `0` `kyne eval` issues (including WCAG 2.1 contrast), `39.9–40.9 dB PSNR` (`0.97–0.993 RGB SSIM`) CPU-vs-GPU parity, and all 5 Contact Sheets visually audited via `read_file`.
   - **AI-Native Closed Loop**: `< 1,000`-token `KYNE_SPEC` (tested), Slim 5-tool MCP stdio JSON-RPC server `< 1,000`-token schema (tested + stdio fuzzed), deterministic 6-axis `eval --autofix` (tested), and RGB-SSIM `kyne diff` (tested).
   - **Tests & Lints**: `RUSTFLAGS="-D warnings" cargo test --workspace` (**39/39 passed**), `cargo test -p kyne-cli --no-default-features` (**12/12 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
-  - **Strict Local-Only & Isolation Compliance**: **`38`** clean local annotated tags (`v0.1.0` through `v3.0.0`), zero git remotes, zero pushes, zero modifications to `/Users/shuai/Desktop/FE/WorkSpace/bary`.
+  - **Strict Local-Only & Isolation Compliance**: **`38`** clean local annotated tags (`v0.1.0` through `v3.0.0`), zero git remotes, zero pushes, zero modifications to sibling `../bary`.
 
 ---
 
@@ -722,4 +722,4 @@
   - **All 6 Flagship Commercial Showcases**: **100% pass `kyne eval` (`0` issues, `0.0 ms` A/V drift, `0` WCAG contrast defects)**, all 6 Contact Sheets visually audited via `read_file`.
   - **AI-Native Closed Loop**: `< 1,000`-token `KYNE_SPEC` (tested), Slim 5-tool MCP `< 1,000`-token schema (tested + stdio fuzzed), deterministic 6-axis `eval --autofix` (tested), RGB-SSIM `kyne diff` (tested), live TCP `kyne studio` (tested).
   - **Tests & Lints**: `RUSTFLAGS="-D warnings" cargo test --workspace` (**47/47 passed**), `cargo test -p kyne-cli --no-default-features` (**19/19 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
-  - **Strict Local-Only & Isolation Compliance**: **`48`** clean local annotated tags (`v0.1.0` through `v4.0.0`), zero git remotes, zero pushes, zero modifications to `/Users/shuai/Desktop/FE/WorkSpace/bary`.
+  - **Strict Local-Only & Isolation Compliance**: **`48`** clean local annotated tags (`v0.1.0` through `v4.0.0`), zero git remotes, zero pushes, zero modifications to sibling `../bary`.

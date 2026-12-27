@@ -36,7 +36,7 @@
       "cold_start_ms": 121.6,
       "footprint_mb": 2.411,
       "mp4_kb": 1410.3,
-      "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_kyne_gpu.mp4"
+      "mp4_path": "benchmarks/out/ab_kyne_gpu.mp4"
     },
     {
       "key": "kyne_lite",
@@ -53,7 +53,7 @@
       "cold_start_ms": 161.5,
       "footprint_mb": 1.01,
       "mp4_kb": 943.8,
-      "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_kyne_lite.mp4"
+      "mp4_path": "benchmarks/out/ab_kyne_lite.mp4"
     },
     {
       "key": "ffmpeg_hw",
@@ -71,7 +71,7 @@
       "cold_start_ms": 26.8,
       "footprint_mb": 49.66,
       "mp4_kb": 410.8,
-      "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_ffmpeg_hw.mp4"
+      "mp4_path": "benchmarks/out/ab_ffmpeg_hw.mp4"
     },
     {
       "key": "ffmpeg_x264",
@@ -89,7 +89,7 @@
       "cold_start_ms": 26.8,
       "footprint_mb": 49.66,
       "mp4_kb": 110.8,
-      "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_ffmpeg_x264.mp4"
+      "mp4_path": "benchmarks/out/ab_ffmpeg_x264.mp4"
     },
     {
       "key": "moviepy",
@@ -107,7 +107,7 @@
       "cold_start_ms": 584.3,
       "footprint_mb": 112.65,
       "mp4_kb": 218.5,
-      "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_moviepy.mp4"
+      "mp4_path": "benchmarks/out/ab_moviepy.mp4"
     },
     {
       "key": "remotion",
@@ -124,7 +124,7 @@
       "cold_start_ms": 2149.3,
       "footprint_mb": 915.05,
       "mp4_kb": 826.5,
-      "mp4_path": "/Users/shuai/Desktop/FE/WorkSpace/kyne/benchmarks/out/ab_remotion.mp4"
+      "mp4_path": "benchmarks/out/ab_remotion.mp4"
     }
   ]
 }

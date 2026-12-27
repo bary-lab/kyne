@@ -5,12 +5,16 @@ Output frames land in `examples/assets/bary_chronometer_seq/frame_XXXX.png` for 
 """
 import math
 import os
+from pathlib import Path
 import subprocess
 import sys
 
-BARY_BIN = "/Users/shuai/Desktop/FE/WorkSpace/bary/dist/bary-pro/bary-pro"
-OUT_DIR = "/Users/shuai/Desktop/FE/WorkSpace/kyne/examples/assets/bary_chronometer_seq"
-SCRIPT_PATH = "/Users/shuai/Desktop/FE/WorkSpace/kyne/examples/assets/bary_chronometer_turntable.bary"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+BARY_BIN = os.environ.get(
+    "BARY_BIN", str(REPO_ROOT.parent / "bary/dist/bary-pro/bary-pro")
+)
+OUT_DIR = str(REPO_ROOT / "examples/assets/bary_chronometer_seq")
+SCRIPT_PATH = str(REPO_ROOT / "examples/assets/bary_chronometer_turntable.bary")
 
 
 def main():
