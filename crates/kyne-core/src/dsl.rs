@@ -1,8 +1,8 @@
 use crate::color::{BlendMode, Fill, Rgba8};
 use crate::scene::{
     AnimTrack, AudioSynthKind, AudioTrack, AudioVizStyle, ChartKind, ChartSeries, Easing,
-    EnterExit, FitMode, GridStyle, Layer, LayerKind, ParticlesConfig, Scene, Shadow, Stroke,
-    TextAlign, TextStagger, ToneMap, Transition, TransitionKind,
+    EnterExit, FitMode, GridStyle, Layer, LayerKind, ParticlesConfig, Scene, Shadow, StackAlign,
+    StackDir, Stroke, TextAlign, TextStagger, ToneMap, Transition, TransitionKind,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -173,6 +173,10 @@ fn parse_script_into(
                 scene.layers.push(parse_audio_viz(&tokens[1..], line_no)?)
             }
             "group" => scene.layers.push(parse_group(&tokens[1..], line_no)?),
+            "row" => scene.layers.push(parse_stack(&tokens[1..], StackDir::Row, line_no)?),
+            "col" | "column" | "stack" => {
+                scene.layers.push(parse_stack(&tokens[1..], StackDir::Col, line_no)?)
+            }
             "anim" => scene.animations.push(parse_anim(&tokens[1..], line_no)?),
             "trans" => scene.transitions.push(parse_trans(&tokens[1..], line_no)?),
             "audio" => scene.audio.push(parse_audio(&tokens[1..], line_no)?),
@@ -214,6 +218,7 @@ fn sanitize_scene(scene: &mut Scene) {
         a.freq = sanitize_f32(a.freq, 220.0, 20.0, 16_000.0);
         a.volume_db = sanitize_f32(a.volume_db, -6.0, -96.0, 12.0);
     }
+    scene.resolve_auto_layouts();
 }
 
 /// Canonical serialization back to JSON (or readable compact Kyne-Pipe).
@@ -575,10 +580,13 @@ fn apply_common_layer_attrs(
     kv: &HashMap<&str, &str>,
     line: usize,
 ) -> Result<(), ParseError> {
+    let has_parent = kv.contains_key("parent");
+    let default_x = if has_parent { 0.0 } else { layer.transform.x };
+    let default_y = if has_parent { 0.0 } else { layer.transform.y };
     layer.transform.x =
-        f32_kv(kv, "x", layer.transform.x).map_err(|message| ParseError { line, message })?;
+        f32_kv(kv, "x", default_x).map_err(|message| ParseError { line, message })?;
     layer.transform.y =
-        f32_kv(kv, "y", layer.transform.y).map_err(|message| ParseError { line, message })?;
+        f32_kv(kv, "y", default_y).map_err(|message| ParseError { line, message })?;
     if let Some(s) = kv.get("scale") {
         let v = s.parse::<f32>().map_err(|_| ParseError {
             line,
@@ -1325,6 +1333,39 @@ fn parse_group(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
     let (pos, kv) = parse_kv(tokens);
     let id = pos.first().copied().unwrap_or("group");
     let mut layer = Layer::new(id, LayerKind::Group);
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_stack(tokens: &[String], direction: StackDir, line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("stack");
+    let gap = f32_kv(&kv, "gap", 20.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.0, 1000.0);
+    let pad = f32_kv(&kv, "pad", 0.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.0, 1000.0);
+    let align = match kv
+        .get("align")
+        .copied()
+        .unwrap_or("center")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "start" | "left" | "top" => StackAlign::Start,
+        "end" | "right" | "bottom" => StackAlign::End,
+        _ => StackAlign::Center,
+    };
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Stack {
+            direction,
+            gap,
+            align,
+            pad,
+        },
+    );
     apply_common_layer_attrs(&mut layer, &kv, line)?;
     Ok(layer)
 }

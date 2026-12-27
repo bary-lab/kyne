@@ -616,3 +616,16 @@
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.03 MiB` (`1,077,296 B`)**, **`kyne` = `2.43 MiB` (`2,545,808 B`)**.
   - Live `kyne inspect examples/out/showcase_04_vertical_short.mp4 --beats`: natively probed `1080×1920 @60fps`, decoded AAC soundtrack (`rms=-17.38 dBFS`, `peak=-4.06 dBFS`), and recovered 17 exact beat onsets matching our synth drops.
 - **Next-Round Plan (`v3.3.0`)**: **Flexbox / Auto-Layout Stack Containers (`row` & `col`)** with `gap`, `pad`, `align=start|center|end`, and nested bottom-up layout resolution — eliminating manual pixel coordinate math for both human designers and AI agents!
+
+---
+
+## `v3.3.0` — Flexbox / Auto-Layout Stack Containers (`row` & `col`) with Nested Bottom-Up Resolution
+- **Changes**:
+  - Added `LayerKind::Stack { direction: StackDir::Row|Col, gap, align: StackAlign::Start|Center|End, pad }` and `row` / `col` directives to `kyne-core` (`scene.rs`, `dsl.rs`, `spec.rs` — `KYNE_SPEC` stays strictly `< 1,000` tokens!).
+  - Implemented cycle-safe memoized bottom-up intrinsic size measurement (covering primitives, CJK+Latin text boxes, and nested `row`/`col` trees) in `Scene::resolve_auto_layouts`, plus parent-relative `(0, 0)` auto-centering when `parent=ID` is specified without explicit `x`/`y`.
+  - Added integration test `chaos_flexbox_row_col_auto_layout_zero_overlaps` verifying exact symmetric spacing & `eval` pass (`0` issues) on a 3-card Bento grid authored with zero manual child coordinates.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` (**43/43 passed**), `cargo test -p kyne-cli --no-default-features` (**15/15 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.04 MiB` (`1,093,856 B`)**, **`kyne` = `2.43 MiB` (`2,545,872 B`, +64 B!)**.
+  - Visual Audit (`read_file` on `v33_flexbox.png`, rendered in `135.3 ms`): razor-sharp nested `col` + `row` Bento layout with perfectly symmetric cards & centered typography over organic `mesh` aurora.
+- **Next-Round Plan (`v3.4.0`)**: **After Effects-Grade Alpha/Luminance Track Mattes & Clipping Masks (`mask=LAYER_ID`, `invert_mask=true`)** on BOTH CPU and Metal GPU — enabling bold kinetic typography cut-outs revealing animated `mesh` aurora, live `video`, or 3D `bary` footage inside letters or geometric irises!

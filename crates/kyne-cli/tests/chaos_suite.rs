@@ -641,3 +641,47 @@ fn chaos_native_mp4_aac_audio_decode_and_beat_detection() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn chaos_flexbox_row_col_auto_layout_zero_overlaps() {
+    // Notice ZERO manual x/y on any child card or text inside the nested row/col Bento grid!
+    let scene = parse_scene(
+        r#"
+        canvas 1920x1080 @60 dur=2.0 bg=#050816
+        col page x=960 y=540 gap=44 align=center
+          text hdr "Zero-Math Flexbox Layout" parent=page size=68 weight=700 fill=#FFFFFF
+          text sub "Nested row + col containers automatically centered" parent=page size=28 fill=#CBD5E1
+          row bento parent=page gap=36 align=center
+            rect c1 parent=bento w=440 h=320 r=28 fill=#0C1326EE stroke=#818CF866:1.6
+            rect c2 parent=bento w=440 h=320 r=28 fill=#0F1B36EE stroke=#38BDF866:1.6
+            rect c3 parent=bento w=440 h=320 r=28 fill=#0C1A28EE stroke=#34D39966:1.6
+        col c1_in parent=c1 gap=18 align=center
+          text c1_v "1.01 MiB" parent=c1_in size=52 weight=700 fill=#FFFFFF
+          text c1_l "ZERO-GPU LITE" parent=c1_in size=18 fill=#A5B4FC mono=true
+        col c2_in parent=c2 gap=18 align=center
+          text c2_v "220 FPS" parent=c2_in size=52 weight=700 fill=#38BDF8
+          text c2_l "METAL COMPUTE" parent=c2_in size=18 fill=#7DD3FC mono=true
+        col c3_in parent=c3 gap=18 align=center
+          text c3_v "0 MATH" parent=c3_in size=52 weight=700 fill=#34D399
+          text c3_l "AUTO FLEXBOX" parent=c3_in size=18 fill=#6EE7B7 mono=true
+        audio bed synth=pad freq=130 t=0 dur=2.0 vol=-12db
+        "#,
+    )
+    .expect("flexbox scene parses");
+
+    // Verify exact symmetrical horizontal spacing on c1, c2, c3
+    let c1x = scene.layer("c1").unwrap().transform.x;
+    let c2x = scene.layer("c2").unwrap().transform.x;
+    let c3x = scene.layer("c3").unwrap().transform.x;
+    assert!((c2x - 0.0).abs() < 1e-2, "middle card centered: {c2x}");
+    assert!(((c2x - c1x) - 476.0).abs() < 1e-2, "gap=36 + w=440 = 476: {}", c2x - c1x);
+    assert!(((c3x - c2x) - 476.0).abs() < 1e-2, "symmetric right card: {}", c3x - c2x);
+
+    // Must pass kyne eval with ZERO overlaps, ZERO clipping, ZERO contrast defects!
+    let (rep, _) = evaluate_and_autofix(&scene, false);
+    assert!(
+        rep.passed,
+        "Flexbox Bento layout should pass eval cleanly: {:?}",
+        rep.issues
+    );
+}

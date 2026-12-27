@@ -16,7 +16,7 @@ pub use motion::{
 pub use scene::{
     AnimTrack, AudioSynthKind, AudioTrack, AudioVizStyle, CameraConfig, CanvasConfig, ChartKind,
     ChartSeries, Easing, EnterExit, FitMode, GradeConfig, GridStyle, Layer, LayerKind,
-    ParticlesConfig, Scene, Shadow, Stroke, TextAlign, TextStagger, ToneMap, Transform2D,
-    Transition, TransitionKind,
+    ParticlesConfig, Scene, Shadow, StackAlign, StackDir, Stroke, TextAlign, TextStagger, ToneMap,
+    Transform2D, Transition, TransitionKind,
 };
 pub use spec::KYNE_SPEC;

@@ -724,7 +724,7 @@ fn scale_scene_for_probe(scene: &mut Scene, s: f32) {
                 *spacing = (*spacing * s).max(4.0);
                 *thickness = (*thickness * s).max(0.5);
             }
-            LayerKind::Group => {}
+            LayerKind::Group | LayerKind::Stack { .. } => {}
         }
     }
     for anim in &mut scene.animations {

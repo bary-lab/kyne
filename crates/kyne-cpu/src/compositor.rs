@@ -262,7 +262,7 @@ fn render_evaluated_layer(
     let opacity = ev.world_opacity;
 
     match &layer.kind {
-        LayerKind::Group => {}
+        LayerKind::Group | LayerKind::Stack { .. } => {}
         LayerKind::Rect {
             w,
             h,

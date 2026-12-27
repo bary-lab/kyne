@@ -29,7 +29,7 @@ STROKE: `#HEX:WIDTH`.
 - `grid ID style=dots|lines|perspective w=PX h=PX [spacing=48] [thickness=1.5] [color=#HEX] [fade=0.8] [scroll_x=0] [scroll_y=0]`
 - `mesh ID w=PX h=PX colors=#C1,#C2,#C3,#C4 [speed=0.6] [scale=1.0] [seed=1]`
 - `audio_viz ID style=bars|wave|ring w=PX h=PX [bars=32] [fill=FILL] [mirror=true] [gain=1.5]`
-- `group ID` (children set `parent=ID`)
+- `group ID` / `row ID [gap=20] [align=start|center|end]` / `col ID [gap=20]` (children set `parent=ID`)
 
 ## Animation, Transitions & Audio
 - `anim ID.PROP FROM -> TO t=S..E [ease=linear|in_quad|out_quad|out_cubic|in_out_cubic|out_expo|out_back|in_out_sine|bezier(x1,y1,x2,y2)|spring(stiff,damp,mass)]`

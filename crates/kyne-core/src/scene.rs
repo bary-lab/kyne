@@ -31,6 +31,182 @@ impl Scene {
         self.layers.iter_mut().find(|l| l.id == id)
     }
 
+    /// Resolve Flexbox-style `row` and `col` auto-layout containers bottom-up (cycle-safe),
+    /// assigning clean centered local `(x, y)` coordinates to every direct child of a `Stack`.
+    pub fn resolve_auto_layouts(&mut self) {
+        let n = self.layers.len();
+        if !self
+            .layers
+            .iter()
+            .any(|l| matches!(l.kind, LayerKind::Stack { .. }))
+        {
+            return;
+        }
+
+        let mut id_to_idx = std::collections::HashMap::with_capacity(n);
+        for (i, l) in self.layers.iter().enumerate() {
+            id_to_idx.insert(l.id.clone(), i);
+        }
+        let mut children_of: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (i, l) in self.layers.iter().enumerate() {
+            if let Some(ref pid) = l.parent
+                && let Some(&pidx) = id_to_idx.get(pid)
+                && pidx != i
+            {
+                children_of[pidx].push(i);
+            }
+        }
+
+        let mut memo: Vec<Option<(f32, f32)>> = vec![None; n];
+        let mut visiting = vec![false; n];
+
+        fn measure(
+            idx: usize,
+            layers: &[Layer],
+            children_of: &[Vec<usize>],
+            memo: &mut [Option<(f32, f32)>],
+            visiting: &mut [bool],
+        ) -> (f32, f32) {
+            if let Some(sz) = memo[idx] {
+                return sz;
+            }
+            if visiting[idx] {
+                return (0.0, 0.0);
+            }
+            visiting[idx] = true;
+            let l = &layers[idx];
+            let sx = l.transform.scale_x.abs().max(0.01);
+            let sy = l.transform.scale_y.abs().max(0.01);
+            let raw = match &l.kind {
+                LayerKind::Stack {
+                    direction,
+                    gap,
+                    pad,
+                    ..
+                } => {
+                    let kids = &children_of[idx];
+                    if kids.is_empty() {
+                        (0.0, 0.0)
+                    } else {
+                        let mut sum_w = 0.0f32;
+                        let mut max_w = 0.0f32;
+                        let mut sum_h = 0.0f32;
+                        let mut max_h = 0.0f32;
+                        for &c in kids {
+                            let (cw, ch) = measure(c, layers, children_of, memo, visiting);
+                            sum_w += cw;
+                            max_w = max_w.max(cw);
+                            sum_h += ch;
+                            max_h = max_h.max(ch);
+                        }
+                        let g = *gap * (kids.len().saturating_sub(1)) as f32;
+                        match direction {
+                            StackDir::Row => (sum_w + g + 2.0 * *pad, max_h + 2.0 * *pad),
+                            StackDir::Col => (max_w + 2.0 * *pad, sum_h + g + 2.0 * *pad),
+                        }
+                    }
+                }
+                LayerKind::Rect { w, h, .. }
+                | LayerKind::Svg { w, h, .. }
+                | LayerKind::Image { w, h, .. }
+                | LayerKind::Sequence { w, h, .. }
+                | LayerKind::Video { w, h, .. }
+                | LayerKind::Chart { w, h, .. }
+                | LayerKind::Particles { w, h, .. }
+                | LayerKind::Grid { w, h, .. }
+                | LayerKind::MeshGradient { w, h, .. }
+                | LayerKind::AudioViz { w, h, .. } => (*w, *h),
+                LayerKind::Circle { radius, .. } => (*radius * 2.0, *radius * 2.0),
+                LayerKind::Line { x2, y2, .. } => (
+                    (*x2 - l.transform.x).abs().max(2.0),
+                    (*y2 - l.transform.y).abs().max(2.0),
+                ),
+                LayerKind::Text {
+                    content,
+                    size,
+                    tracking,
+                    line_height,
+                    max_width,
+                    ..
+                } => estimate_text_box(content, *size, *tracking, *line_height, *max_width),
+                LayerKind::Group => {
+                    let mut max_w = 0.0f32;
+                    let mut max_h = 0.0f32;
+                    for &c in &children_of[idx] {
+                        let (cw, ch) = measure(c, layers, children_of, memo, visiting);
+                        max_w = max_w.max(cw);
+                        max_h = max_h.max(ch);
+                    }
+                    (max_w, max_h)
+                }
+            };
+            visiting[idx] = false;
+            let sz = (raw.0 * sx, raw.1 * sy);
+            memo[idx] = Some(sz);
+            sz
+        }
+
+        for i in 0..n {
+            measure(i, &self.layers, &children_of, &mut memo, &mut visiting);
+        }
+
+        // Assign centered local coordinates to every direct child of each Stack
+        for i in 0..n {
+            let LayerKind::Stack {
+                direction,
+                gap,
+                align,
+                pad,
+            } = self.layers[i].kind
+            else {
+                continue;
+            };
+            let kids = &children_of[i];
+            if kids.is_empty() {
+                continue;
+            }
+            let kid_sizes: Vec<(f32, f32)> = kids
+                .iter()
+                .map(|&c| memo[c].unwrap_or((0.0, 0.0)))
+                .collect();
+            let g_total = gap * (kids.len().saturating_sub(1)) as f32;
+            match direction {
+                StackDir::Row => {
+                    let inner_w: f32 = kid_sizes.iter().map(|s| s.0).sum::<f32>() + g_total;
+                    let inner_h: f32 = kid_sizes.iter().map(|s| s.1).fold(0.0f32, f32::max);
+                    let mut cur_x = -inner_w * 0.5;
+                    for (&cidx, &(cw, ch)) in kids.iter().zip(kid_sizes.iter()) {
+                        let cx = cur_x + cw * 0.5;
+                        let cy = match align {
+                            StackAlign::Start => -inner_h * 0.5 + ch * 0.5 + pad * 0.0,
+                            StackAlign::Center => 0.0,
+                            StackAlign::End => inner_h * 0.5 - ch * 0.5,
+                        };
+                        self.layers[cidx].transform.x = cx;
+                        self.layers[cidx].transform.y = cy;
+                        cur_x += cw + gap;
+                    }
+                }
+                StackDir::Col => {
+                    let inner_w: f32 = kid_sizes.iter().map(|s| s.0).fold(0.0f32, f32::max);
+                    let inner_h: f32 = kid_sizes.iter().map(|s| s.1).sum::<f32>() + g_total;
+                    let mut cur_y = -inner_h * 0.5;
+                    for (&cidx, &(cw, ch)) in kids.iter().zip(kid_sizes.iter()) {
+                        let cy = cur_y + ch * 0.5;
+                        let cx = match align {
+                            StackAlign::Start => -inner_w * 0.5 + cw * 0.5,
+                            StackAlign::Center => 0.0,
+                            StackAlign::End => inner_w * 0.5 - cw * 0.5,
+                        };
+                        self.layers[cidx].transform.x = cx;
+                        self.layers[cidx].transform.y = cy;
+                        cur_y += ch + gap;
+                    }
+                }
+            }
+        }
+    }
+
     /// Smart multi-platform auto-reframe (e.g. 16:9 -> 9:16, 1:1, 4:5).
     /// Full-bleed backdrops (`MeshGradient`, `Grid`, `Particles`, full-canvas plates) expand
     /// to cover the target canvas with zero black bars; root foreground compositions scale
@@ -136,6 +312,47 @@ fn default_motion_samples() -> u32 {
 
 fn default_true() -> bool {
     true
+}
+
+fn estimate_text_box(
+    content: &str,
+    size: f32,
+    tracking: f32,
+    line_height: f32,
+    max_width: Option<f32>,
+) -> (f32, f32) {
+    let sz = size.max(1.0);
+    let lh = line_height.max(0.8);
+    let mut lines = 0usize;
+    let mut widest = 0.0f32;
+    for raw_line in content.split('\n') {
+        let mut lw = 0.0f32;
+        for ch in raw_line.chars() {
+            let adv = if ch as u32 >= 0x2E80 {
+                sz * 1.0
+            } else if ch.is_ascii_uppercase() || ch == 'W' || ch == 'M' {
+                sz * 0.64
+            } else if ch == ' ' {
+                sz * 0.30
+            } else {
+                sz * 0.54
+            };
+            lw += adv + tracking;
+        }
+        if let Some(mw) = max_width
+            && mw > sz
+            && lw > mw
+        {
+            let wrapped = (lw / mw).ceil() as usize;
+            lines += wrapped.max(1);
+            widest = widest.max(mw);
+        } else {
+            lines += 1;
+            widest = widest.max(lw);
+        }
+    }
+    let h = (lines.max(1) as f32) * sz * lh;
+    (widest.max(sz), h)
 }
 
 impl Default for CanvasConfig {
@@ -357,10 +574,36 @@ pub enum GridStyle {
     Perspective,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StackDir {
+    #[default]
+    Row,
+    Col,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StackAlign {
+    Start,
+    #[default]
+    Center,
+    End,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LayerKind {
     Group,
+    Stack {
+        direction: StackDir,
+        #[serde(default)]
+        gap: f32,
+        #[serde(default)]
+        align: StackAlign,
+        #[serde(default)]
+        pad: f32,
+    },
     Rect {
         w: f32,
         h: f32,

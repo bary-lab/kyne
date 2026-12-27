@@ -808,7 +808,7 @@ impl GpuRenderer {
         let blend_id = blend_to_u32(layer.blend);
 
         match &layer.kind {
-            LayerKind::Group => {}
+            LayerKind::Group | LayerKind::Stack { .. } => {}
             LayerKind::Rect {
                 w,
                 h,
@@ -1527,6 +1527,7 @@ fn gpu_hash21(x: f32, y: f32) -> f32 {
 fn needs_cpu_overlay_pass(layer: &kyne_core::Layer) -> bool {
     match &layer.kind {
         LayerKind::Group
+        | LayerKind::Stack { .. }
         | LayerKind::Particles { .. }
         | LayerKind::Grid { .. }
         | LayerKind::MeshGradient { .. } => false,
