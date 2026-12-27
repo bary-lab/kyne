@@ -562,26 +562,50 @@ impl GpuRenderer {
             passes.push(pg);
         }
 
-        // Grow overlay GPU buffer if needed for heavy multi-image scenes
+        // Grow ONLY overlay_buf & bind_group if needed — never touch in-flight readback_bufs!
         if overlay_total_bytes > self.overlay_capacity_bytes {
             let new_cap = overlay_total_bytes.next_power_of_two();
-            let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_bufs, bind_group) =
-                create_frame_resources(
-                    &self.device,
-                    &self.bind_group_layout,
-                    &self.uniform_ring,
-                    self.width,
-                    self.height,
-                    new_cap,
-                );
-            self.fb_a = fb_a;
-            self.fb_b = fb_b;
-            self.fb_c = fb_c;
-            self.overlay_buf = overlay_buf;
+            self.overlay_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("kyne_overlay_buf"),
+                size: new_cap.max(4) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
             self.overlay_capacity_bytes = new_cap;
-            self.out_rgba8 = out_rgba8;
-            self.readback_bufs = readback_bufs;
-            self.bind_group = bind_group;
+            self.bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("kyne_bg"),
+                layout: &self.bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.uniform_ring,
+                            offset: 0,
+                            size: std::num::NonZeroU64::new(std::mem::size_of::<GpuUniforms>() as u64),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.fb_a.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.fb_b.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: self.overlay_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: self.out_rgba8.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: self.fb_c.as_entire_binding(),
+                    },
+                ],
+            });
             self.last_overlay_chunks.clear();
         }
 

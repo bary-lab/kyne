@@ -680,3 +680,20 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace` (**47/47 passed**), `cargo test -p kyne-cli --no-default-features` (**19/19 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.08 MiB` (`1,127,696 B`, +0 B!)**, **`kyne` = `2.46 MiB` (`2,579,744 B`, +64 B!)**.
 - **Next-Round Plan (`v3.8.0`)**: Author **Flagship Showcase 06 (`examples/showcase_06_video_composite_3d.kyne`, `1920×1080 @ 60fps`, `6.0s`)** showcasing ALL `v3.1–v3.7` breakthroughs in one cohesive commercial masterpiece: **Typography Track Matte revealing live hardware-decoded MP4 video**, **2.5D Perspective-Tilted Video Stage with VisionOS Specular Glare**, **Zero-Math Flexbox `row`/`col` Bento HUD**, **Native MP4/AAC Soundtrack Decoding + Beat-Synced FFT Equalizer**, and a companion transparent ProRes 4444 `.mov` lower-third — visually audited via `read_file`!
+
+---
+
+## `v3.8.0` — Flagship Showcase 06 (Live Video + Track Matte + 2.5D Perspective + Flexbox) & Safe Mid-Stream GPU Overlay Growth
+- **Changes**:
+  - Authored [`examples/showcase_06_video_composite_3d.kyne`](./examples/showcase_06_video_composite_3d.kyne) (`1920×1080 @ 60fps`, `6.0s`) unifying ALL `v3.1–v3.7` capabilities in 3 broadcast acts:
+    - Act 1: Giant `"KYNE 4.0"` Typography Track Matte (`mask=title_matte`) revealing live hardware-decoded 1080p60 3D Swiss Chronometer video + `"NEXT-GEN VIDEO ENGINE"` liquid `mesh` aurora matte.
+    - Act 2: Floating 2.5D perspective-tilted live video player (`rx`/`ry`/`persp` with VisionOS specular glare) above a scrolling 3D perspective floor grid beside a zero-coordinate nested Flexbox `col` HUD (`Live MP4 + HEVC`, `266 fps .mov α`, `Zero-Chrome UI`).
+    - Act 3: Nested Flexbox `col` + `row` displaying simultaneous live H.264 & HEVC 1080p60 videos above a mirrored FFT equalizer driven by natively decoded MP4 AAC audio (`ExtAudioFile`).
+  - **Systems Reliability Fix in `crates/kyne-gpu/src/lib.rs`**: Fixed dynamic `overlay_buf` growth during triple-buffered async streaming so only `overlay_buf` and `bind_group` are recreated (never disturbing in-flight mapped `readback_bufs`!).
+- **Verification**:
+  - `kyne eval examples/showcase_06_video_composite_3d.kyne`: **PASSED (`0` issues, `0.0 ms` A/V drift, `0` black frames, `0` WCAG contrast defects)**.
+  - Visual Audit (`read_file` on [`docs/assets/showcase_06_final.png`](./docs/assets/showcase_06_final.png)): spotless Act 1–3 progression, active equalizer on final frame, razor-sharp perspective & typography mattes.
+  - Full 360-frame 1080p60 renders (verified via `kyne inspect`):
+    - **HEVC / H.265 + AAC**: **`5.94 s` (`60.6 fps` — faster than real-time! `7.8 MB`, `-35%`)**.
+    - **H.264 + AAC**: **`7.36 s` (`48.9 fps`, `12 MB`)**.
+- **Next-Round Plan (`v3.9.0`)**: Pre-`v4.0.0` Hard-Gate Verification — Mach-O `size -m` segment audit across both tiers (`kyne-lite <= 1.5 MB`, `kyne <= 5.0 MB`), zero-regression A/B throughput check (`kyne bench` confirming `220+ fps` GPU & `50+ fps` zero-GPU CPU!), and full 47-test dual-tier + clippy gate!
