@@ -1,4 +1,5 @@
 pub mod mcp;
+pub mod studio;
 
 use kyne_audio::mix_scene_audio;
 use kyne_core::{KYNE_SPEC, Rgba8, Scene, parse_scene, parse_scene_from_path, serialize_scene};
@@ -32,6 +33,7 @@ pub fn run_cli(args: &[String], bin_name: &str) -> Result<(), String> {
         "inspect" => cmd_inspect(&args[1..]),
         "bench" => cmd_bench(&args[1..], bin_name),
         "diff" => cmd_diff(&args[1..]),
+        "studio" => cmd_studio(&args[1..]),
         "render" => cmd_render(&args[1..]),
         "preview" => cmd_preview(&args[1..]),
         other => Err(format!("unknown subcommand `{other}` (run `{bin_name} --help`)")),
@@ -47,6 +49,7 @@ USAGE:
   {bin_name} preview <script.kyne> -o <sheet.png> [--aspect 9:16|1:1|4:5|16:9] [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
   {bin_name} eval <script.kyne> [--autofix] [--write <fixed.json>]
   {bin_name} diff <a.png|a.kyne> <b.png|b.kyne> [--frame N] [-o diff.png]
+  {bin_name} studio <script.kyne> [--port 4173] [--cpu] Start zero-Chromium live hot-reload timeline UI
   {bin_name} bench <script.kyne> [--frames N] [--cpu] [--json]
   {bin_name} mcp                                        Start Slim 5-tool MCP stdio server (< 1,000 tokens)
   {bin_name} inspect <script.kyne|media.mp3|clip.mp4> [--beats]
@@ -76,6 +79,27 @@ fn parse_aspect_dims(spec: &str) -> Result<(u32, u32), String> {
             "unsupported --aspect `{other}` (use 16:9, 9:16, 1:1, 4:5, 4:3, or 21:9)"
         )),
     }
+}
+
+fn cmd_studio(args: &[String]) -> Result<(), String> {
+    let input = args.first().ok_or("studio requires <script.kyne>")?;
+    let mut port = 4173u16;
+    let mut force_cpu = false;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--port" | "-p" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    port = v.parse().unwrap_or(4173);
+                }
+            }
+            "--cpu" => force_cpu = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    studio::run_studio(Path::new(input), port, force_cpu)
 }
 
 fn cmd_eval(args: &[String]) -> Result<(), String> {

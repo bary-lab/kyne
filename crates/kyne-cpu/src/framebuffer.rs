@@ -269,6 +269,24 @@ impl FrameBuffer {
         Ok(Self::from_rgba8_bytes(w, h, &rgba))
     }
 
+    /// Encode this framebuffer to fast in-memory RGBA8 PNG bytes (ideal for HTTP streaming / studio).
+    pub fn encode_png_bytes(&self) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity((self.width as usize) * (self.height as usize));
+        let mut enc = png::Encoder::new(&mut out, self.width, self.height);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_compression(png::Compression::Fast);
+        let mut writer = enc
+            .write_header()
+            .map_err(|e| format!("png header: {e}"))?;
+        let rgba = self.to_rgba8_bytes();
+        writer
+            .write_image_data(&rgba)
+            .map_err(|e| format!("png write: {e}"))?;
+        drop(writer);
+        Ok(out)
+    }
+
     /// Build a Contact Sheet grid from a slice of rendered frames for visual inspection.
     pub fn build_contact_sheet(
         frames: &[FrameBuffer],

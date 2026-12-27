@@ -656,3 +656,15 @@
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.04 MiB` (`1,093,888 B`)**, **`kyne` = `2.44 MiB` (`2,562,448 B`)**.
   - Visual Audit (`read_file` on `v35_tilt_demo.png`, 6-frame Contact Sheet rendered in `591.7 ms`): live hardware-decoded 3D Swiss Chronometer video player smoothly pivoting from `ry=-28°, rx=+16°` to `ry=+24°, rx=-8°` with razor-sharp foreshortening and gliding VisionOS specular glare above a scrolling 3D perspective floor grid!
 - **Next-Round Plan (`v3.6.0`)**: **Zero-Chromium Embedded Live Preview Server (`kyne studio <script.kyne> [--port 4173]`)** — pure-Rust stdlib TCP HTTP + SSE hot-reload interactive timeline UI embedded right inside the `2.4 MB` binary (play/pause/scrub, instant GPU frame streaming, live `.kyne` file watcher, and one-click `Eval QC` overlay)!
+
+---
+
+## `v3.6.0` — Embedded Zero-Chromium Hot-Reload Interactive Timeline Server (`kyne studio`)
+- **Changes**:
+  - Built zero-dependency pure-Rust TCP HTTP studio server ([`crates/kyne-cli/src/studio.rs`](./crates/kyne-cli/src/studio.rs)) embedded directly inside both `kyne` and `kyne-lite` (`kyne studio <script.kyne> [--port 4173] [--cpu]`).
+  - Serves an embedded Apple/Linear dark-mode timeline UI (`/`) with interactive scrubbing, keyboard shortcuts (`Space` / `←` / `→`), Safe Area overlay toggle, layer inspector sidebar, instant warm-GPU frame streaming (`/api/frame?f=N&w=960`), automatic file `mtime` hot-reload polling (`/api/meta`), and live one-click `Eval QC` (`/api/eval`).
+  - Added `FrameBuffer::encode_png_bytes` in `kyne-cpu::framebuffer` and end-to-end TCP loopback integration test `chaos_studio_http_server_live_endpoints`.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` (**46/46 passed**), `cargo test -p kyne-cli --no-default-features` (**18/18 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.08 MiB` (`1,127,696 B`)**, **`kyne` = `2.46 MiB` (`2,579,680 B`)** (+17 KiB for full embedded studio!).
+- **Next-Round Plan (`v3.7.0`)**: **True End-to-End Alpha Transparency (`bg=transparent`) + Native Apple Silicon Hardware ProRes 4444 (`.mov` / `ap4h` with Real Alpha Channel!)** — enabling transparent lower-thirds, kinetic titles, and HUD overlays ready to drop straight into Final Cut Pro, DaVinci Resolve, and Premiere!

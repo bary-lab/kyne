@@ -777,3 +777,79 @@ fn chaos_perspective_25d_tilt_cpu_and_gpu() {
         );
     }
 }
+
+#[test]
+fn chaos_studio_http_server_live_endpoints() {
+    use std::io::Read;
+    use std::net::TcpStream;
+
+    let dir = std::env::temp_dir().join("kyne_chaos_studio_v36");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("live.kyne");
+    std::fs::write(
+        &script,
+        "canvas 320x180 @30 dur=1.0 bg=#090D16\nrect r x=160 y=90 w=140 h=70 r=14 fill=#38BDF8\naudio a synth=pad t=0 dur=1.0 vol=-12db\n",
+    )
+    .unwrap();
+
+    let bin = env!("CARGO_BIN_EXE_kyne-lite");
+    let mut child = Command::new(bin)
+        .args(["studio", script.to_str().unwrap(), "--port", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn kyne-lite studio");
+
+    let stdout = child.stdout.take().expect("studio stdout");
+    let mut reader = BufReader::new(stdout);
+    let mut banner = String::new();
+    reader.read_line(&mut banner).expect("read listening banner");
+    let port_str = banner
+        .split("127.0.0.1:")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .expect("parse studio port from banner");
+    let port: u16 = port_str.parse().expect("valid u16 port");
+
+    fn http_get(port: u16, path: &str) -> (String, Vec<u8>) {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).expect("connect studio");
+        write!(s, "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
+        let mut raw = Vec::new();
+        s.read_to_end(&mut raw).unwrap();
+        let split = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("HTTP header separator");
+        let hdr = String::from_utf8_lossy(&raw[..split]).to_string();
+        let body = raw[split + 4..].to_vec();
+        (hdr, body)
+    }
+
+    // 1. HTML timeline UI
+    let (h_idx, b_idx) = http_get(port, "/");
+    assert!(h_idx.contains("200 OK"), "GET / failed: {h_idx}");
+    assert!(String::from_utf8_lossy(&b_idx).contains("kyne studio"));
+
+    // 2. Meta JSON
+    let (h_meta, b_meta) = http_get(port, "/api/meta");
+    assert!(h_meta.contains("200 OK"));
+    let meta: serde_json::Value = serde_json::from_slice(&b_meta).expect("valid meta JSON");
+    assert_eq!(meta["width"], 320);
+    assert_eq!(meta["total_frames"], 30);
+
+    // 3. Live rendered PNG frame
+    let (h_frame, b_frame) = http_get(port, "/api/frame?f=5&w=240");
+    assert!(h_frame.contains("200 OK"));
+    assert_eq!(&b_frame[..4], b"\x89PNG", "expected valid PNG frame bytes");
+
+    // 4. Live Eval QC endpoint
+    let (h_eval, b_eval) = http_get(port, "/api/eval");
+    assert!(h_eval.contains("200 OK"));
+    let ev: serde_json::Value = serde_json::from_slice(&b_eval).expect("valid eval JSON");
+    assert_eq!(ev["passed"], true);
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
