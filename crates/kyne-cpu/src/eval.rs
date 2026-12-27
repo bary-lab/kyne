@@ -223,12 +223,17 @@ fn evaluate_once(scene: &Scene) -> EvalReport {
                 boxes.push((l.layer.id.clone(), x0, y0, x1, y1));
 
                 // WCAG 2.1 Text-vs-Background Contrast Ratio check on real rendered probe pixels
+                let is_matte_source = ev
+                    .layers
+                    .iter()
+                    .any(|other| other.layer.mask.as_deref() == Some(l.layer.id.as_str()));
                 let has_strong_shadow = l
                     .layer
                     .shadow
                     .is_some_and(|sh| sh.blur >= 4.0 && sh.color.a >= 190);
                 if l.world_opacity >= 0.70
                     && !has_strong_shadow
+                    && !is_matte_source
                     && let Some(pfb) = probe_fbs.get(k)
                     && !flagged_layers.contains(&format!("contrast:{}", l.layer.id))
                 {

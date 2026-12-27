@@ -685,3 +685,57 @@ fn chaos_flexbox_row_col_auto_layout_zero_overlaps() {
         rep.issues
     );
 }
+
+#[test]
+fn chaos_track_matte_masking_cpu_and_gpu() {
+    // Bold text acts as Track Matte revealing bright cyan fill ONLY inside the letterforms!
+    let scene = parse_scene(
+        r#"
+        canvas 640x360 @30 dur=1.0 bg=#000000
+        text title_matte "KYNE" x=320 y=180 size=170 weight=900 fill=#FFFFFF
+        rect fill_box x=320 y=180 w=640 h=360 fill=#38BDF8 mask=title_matte
+        "#,
+    )
+    .expect("track matte scene parses");
+
+    let cpu_rgba = render_frame(&scene, 0).to_rgba8_bytes();
+    // Top-left corner (10,10) MUST stay pure black (outside text matte!)
+    let corner = (10 * 640 + 10) * 4;
+    assert!(
+        cpu_rgba[corner] < 5 && cpu_rgba[corner + 1] < 5 && cpu_rgba[corner + 2] < 5,
+        "outside track matte must remain dark: {:?}",
+        &cpu_rgba[corner..corner + 4]
+    );
+    // Count cyan pixels inside the masked letters (should be thousands, not whole canvas!)
+    let cyan_px = cpu_rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[2] > 180 && px[1] > 120)
+        .count();
+    assert!(
+        cyan_px > 5_000 && cyan_px < 100_000,
+        "expected crisp cyan letterform mask area on CPU, got {cyan_px}"
+    );
+
+    #[cfg(feature = "gpu")]
+    {
+        let mut gpu = kyne_gpu::GpuRenderer::new(640, 360).expect("GPU init");
+        let gpu_rgba = gpu.render_frame_rgba8(&scene, 0).expect("GPU matte render");
+        assert!(
+            gpu_rgba[corner] < 5 && gpu_rgba[corner + 1] < 5 && gpu_rgba[corner + 2] < 5,
+            "outside GPU track matte must remain dark: {:?}",
+            &gpu_rgba[corner..corner + 4]
+        );
+        let gpu_cyan = gpu_rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[2] > 180 && px[1] > 120)
+            .count();
+        assert!(
+            gpu_cyan > 5_000 && gpu_cyan < 100_000,
+            "expected crisp cyan letterform mask area on GPU, got {gpu_cyan}"
+        );
+    }
+}

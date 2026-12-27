@@ -764,6 +764,10 @@ pub struct Layer {
     pub enter: Option<EnterExit>,
     #[serde(default)]
     pub exit: Option<EnterExit>,
+    #[serde(default)]
+    pub mask: Option<String>,
+    #[serde(default)]
+    pub invert_mask: bool,
 }
 
 impl Layer {
@@ -783,6 +787,8 @@ impl Layer {
             shadow: None,
             enter: None,
             exit: None,
+            mask: None,
+            invert_mask: false,
         }
     }
 

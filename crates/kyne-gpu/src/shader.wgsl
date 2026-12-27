@@ -1049,4 +1049,24 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         return;
     }
+
+    if (u.mode == 30u) {
+        // GPU-Native After Effects Track Matte Compositor (zero extra VRAM, reuses fb_a/fb_b/fb_c)
+        // geom0.x = sub-step (0: save fb_a->fb_b & clear fb_a; 1: save matte fb_a->fb_c & clear fb_a; 2: mask & blend onto fb_b -> fb_a)
+        // geom0.y = invert_mask (0.0 or 1.0)
+        let sub = u32(u.geom0.x);
+        if (sub == 0u) {
+            fb_b[idx] = fb_a[idx];
+            fb_a[idx] = vec4<f32>(0.0);
+        } else if (sub == 1u) {
+            fb_c[idx] = fb_a[idx];
+            fb_a[idx] = vec4<f32>(0.0);
+        } else {
+            let ma = clamp(fb_c[idx].a, 0.0, 1.0);
+            let m = select(ma, 1.0 - ma, u.geom0.y > 0.5);
+            let src = fb_a[idx] * m;
+            fb_a[idx] = blend_over(src, fb_b[idx], u.blend);
+        }
+        return;
+    }
 }

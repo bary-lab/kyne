@@ -774,20 +774,90 @@ impl GpuRenderer {
             }
         }
 
+        // Collect matte source IDs referenced by visible layers (AE Track Matte semantics)
+        let matte_ids: std::collections::HashSet<&str> = eval
+            .layers
+            .iter()
+            .filter(|ev| ev.layer.is_visible_at(t, scene.canvas.duration) && ev.world_opacity > 1e-4)
+            .filter_map(|ev| ev.layer.mask.as_deref())
+            .collect();
+
         for (idx, ev) in eval.layers.iter().enumerate() {
             if !ev.layer.is_visible_at(t, scene.canvas.duration) || ev.world_opacity <= 1e-4 {
                 continue;
             }
-            let pre = pre_rasterized.remove(&idx);
-            self.record_layer(
-                ev,
-                t,
-                passes,
-                overlay_chunks,
-                overlay_total_bytes,
-                pre,
-                scene_audio.as_deref(),
-            );
+            if matte_ids.contains(ev.layer.id.as_str()) {
+                continue;
+            }
+            if let Some(ref mask_id) = ev.layer.mask
+                && let Some((midx, matte_ev)) = eval
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .find(|(_, l)| l.layer.id == *mask_id)
+            {
+                // Step 0: save canvas fb_a -> fb_b & clear fb_a
+                let mut u0 = self.base_uniform(30);
+                u0.geom0[0] = 0.0;
+                passes.push(u0);
+
+                // Render matte layer into clean fb_a
+                if matte_ev.layer.is_visible_at(t, scene.canvas.duration)
+                    && matte_ev.world_opacity > 1e-4
+                {
+                    let mut m_clean = matte_ev.clone();
+                    m_clean.layer.blend = BlendMode::Normal;
+                    m_clean.layer.backdrop_blur = 0.0;
+                    let m_pre = pre_rasterized.get(&midx).cloned();
+                    self.record_layer(
+                        &m_clean,
+                        t,
+                        passes,
+                        overlay_chunks,
+                        overlay_total_bytes,
+                        m_pre,
+                        scene_audio.as_deref(),
+                    );
+                }
+
+                // Step 1: save matte fb_a -> fb_c & clear fb_a
+                let mut u1 = self.base_uniform(30);
+                u1.geom0[0] = 1.0;
+                passes.push(u1);
+
+                // Render fill layer into clean fb_a
+                let mut f_clean = ev.clone();
+                f_clean.layer.blend = BlendMode::Normal;
+                f_clean.layer.backdrop_blur = 0.0;
+                let f_pre = pre_rasterized.remove(&idx);
+                self.record_layer(
+                    &f_clean,
+                    t,
+                    passes,
+                    overlay_chunks,
+                    overlay_total_bytes,
+                    f_pre,
+                    scene_audio.as_deref(),
+                );
+
+                // Step 2: apply matte (or inverted matte) & blend onto saved fb_b -> fb_a
+                let mut u2 = self.base_uniform(30);
+                u2.blend = blend_to_u32(ev.layer.blend);
+                u2.geom0[0] = 2.0;
+                u2.geom0[1] = if ev.layer.invert_mask { 1.0 } else { 0.0 };
+                passes.push(u2);
+            } else {
+                let pre = pre_rasterized.remove(&idx);
+                self.record_layer(
+                    ev,
+                    t,
+                    passes,
+                    overlay_chunks,
+                    overlay_total_bytes,
+                    pre,
+                    scene_audio.as_deref(),
+                );
+            }
         }
     }
 

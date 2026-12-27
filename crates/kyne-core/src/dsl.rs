@@ -640,6 +640,12 @@ fn apply_common_layer_attrs(
     if let Some(ex) = kv.get("exit") {
         layer.exit = Some(parse_enter_exit(ex));
     }
+    if let Some(m) = kv.get("mask") {
+        layer.mask = Some((*m).to_string());
+    }
+    if kv.get("invert_mask").is_some_and(|v| *v == "true" || *v == "1") {
+        layer.invert_mask = true;
+    }
     Ok(())
 }
 

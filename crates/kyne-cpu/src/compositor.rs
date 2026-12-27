@@ -62,12 +62,51 @@ pub fn render_frame_at_time(scene: &Scene, t: f32) -> FrameBuffer {
         None
     };
 
+    // Collect matte source IDs referenced by any visible layer (hidden from direct paint, AE Track Matte semantics)
+    let matte_ids: std::collections::HashSet<&str> = eval
+        .layers
+        .iter()
+        .filter(|ev| ev.layer.is_visible_at(t, scene.canvas.duration) && ev.world_opacity > 1e-4)
+        .filter_map(|ev| ev.layer.mask.as_deref())
+        .collect();
+
     for ev_layer in &eval.layers {
         if !ev_layer.layer.is_visible_at(t, scene.canvas.duration) || ev_layer.world_opacity <= 1e-4
         {
             continue;
         }
-        render_evaluated_layer(&mut fb, ev_layer, t, scene_audio.as_deref());
+        if matte_ids.contains(ev_layer.layer.id.as_str()) {
+            continue;
+        }
+        if let Some(ref mask_id) = ev_layer.layer.mask
+            && let Some(matte_ev) = eval.layers.iter().find(|l| l.layer.id == *mask_id)
+        {
+            let mut matte_fb = FrameBuffer::new(fb.width, fb.height);
+            if matte_ev.layer.is_visible_at(t, scene.canvas.duration)
+                && matte_ev.world_opacity > 1e-4
+            {
+                render_evaluated_layer(&mut matte_fb, matte_ev, t, scene_audio.as_deref());
+            }
+            let mut fill_fb = FrameBuffer::new(fb.width, fb.height);
+            let mut unblended = ev_layer.clone();
+            unblended.layer.blend = BlendMode::Normal;
+            render_evaluated_layer(&mut fill_fb, &unblended, t, scene_audio.as_deref());
+            let inv = ev_layer.layer.invert_mask;
+            for (fp, mp) in fill_fb.pixels.iter_mut().zip(matte_fb.pixels.iter()) {
+                let m = if inv {
+                    (1.0 - mp.a).clamp(0.0, 1.0)
+                } else {
+                    mp.a.clamp(0.0, 1.0)
+                };
+                fp.r *= m;
+                fp.g *= m;
+                fp.b *= m;
+                fp.a *= m;
+            }
+            composite_over(&mut fb, &fill_fb, ev_layer.layer.blend);
+        } else {
+            render_evaluated_layer(&mut fb, ev_layer, t, scene_audio.as_deref());
+        }
     }
 
     fb

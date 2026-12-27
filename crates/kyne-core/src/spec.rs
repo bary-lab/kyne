@@ -9,7 +9,7 @@ Line-based declarative video script (or equivalent JSON Scene). `#` comments; `l
 - `cam [x=0] [y=0] [zoom=1.0] [rot=0] [shake=0]`
 
 ## Common Layer Props
-`x=PX y=PX scale=1 sx=1 sy=1 rot=DEG ax=0.5 ay=0.5 opacity=0..1 z=INT parent=ID t=S..E blur=PX backdrop_blur=PX blend=normal|add|screen|multiply|overlay|soft_light shadow=DX:DY:BLUR:HEX enter=KIND[:DUR] exit=KIND[:DUR]`
+`x=PX y=PX scale=1 sx=1 sy=1 rot=DEG ax=0.5 ay=0.5 opacity=0..1 z=INT parent=ID mask=ID [invert_mask=true] t=S..E blur=PX backdrop_blur=PX blend=normal|add|screen|multiply|overlay|soft_light shadow=DX:DY:BLUR:HEX enter=KIND[:DUR] exit=KIND[:DUR]`
 Enter/Exit kinds: `fade|slide_up|slide_down|slide_left|slide_right|scale_pop|blur_in`.
 FILL: `#RRGGBB[AA]`, `linear(DEG,#A,#B[,#C@0.5])`, `radial(#CENTER,#EDGE)`.
 STROKE: `#HEX:WIDTH`.

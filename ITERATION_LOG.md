@@ -629,3 +629,17 @@
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.04 MiB` (`1,093,856 B`)**, **`kyne` = `2.43 MiB` (`2,545,872 B`, +64 B!)**.
   - Visual Audit (`read_file` on `v33_flexbox.png`, rendered in `135.3 ms`): razor-sharp nested `col` + `row` Bento layout with perfectly symmetric cards & centered typography over organic `mesh` aurora.
 - **Next-Round Plan (`v3.4.0`)**: **After Effects-Grade Alpha/Luminance Track Mattes & Clipping Masks (`mask=LAYER_ID`, `invert_mask=true`)** on BOTH CPU and Metal GPU — enabling bold kinetic typography cut-outs revealing animated `mesh` aurora, live `video`, or 3D `bary` footage inside letters or geometric irises!
+
+---
+
+## `v3.4.0` — After Effects-Grade GPU+CPU Alpha Track Mattes (`mask=LAYER_ID`, `invert_mask=true`)
+- **Changes**:
+  - Added `mask: Option<String>` and `invert_mask: bool` to `Layer` (`kyne-core::scene`, `dsl.rs`, `spec.rs` — `KYNE_SPEC` stays strictly `< 1,000` tokens!).
+  - Implemented **3-step Zero-Extra-VRAM GPU Track Matte Compositor (`mode == 30u` in `shader.wgsl` & `kyne-gpu/src/lib.rs`)** reusing `fb_a`/`fb_b`/`fb_c` so ANY layer (`video`, `mesh`, `seq`, `rect`, `image`, `grid`, `text`, etc.) can be alpha-masked (or inverse-masked) by ANY other animated layer (`text`, `circle`, `rect`, `svg`, `poly`) at full Metal GPU speed, with identical After Effects matte-hiding semantics in `kyne-cpu::compositor`.
+  - Updated `kyne-cpu::eval` WCAG contrast check to ignore hidden matte-source text layers.
+  - Added `chaos_track_matte_masking_cpu_and_gpu` verifying pixel-accurate text track-matte masking on BOTH CPU and GPU.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` (**44/44 passed**), `cargo test -p kyne-cli --no-default-features` (**16/16 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.04 MiB` (`1,093,872 B`)**, **`kyne` = `2.43 MiB` (`2,545,920 B`, +48 B!)**.
+  - Visual Audit (`read_file` on `v34_matte_demo.png`): live hardware-decoded 3D Swiss Chronometer video cleanly visible inside giant `"KYNE"` typography + liquid animated 4-point `mesh` aurora inside `"TRACK MATTE"` with razor-sharp antialiased glyph edges!
+- **Next-Round Plan (`v3.5.0`)**: **True 2.5D Perspective Card Tilt (`rx=DEG`, `ry=DEG`, `persp=PX`) & Angle-Reactive Specular Sheen** on Metal GPU & CPU — enabling Apple Keynote / VisionOS 3D card flips, floating perspective UI dashboards, and tilted video players via exact inverse homography!
