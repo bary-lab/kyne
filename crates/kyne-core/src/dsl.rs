@@ -164,6 +164,7 @@ fn parse_script_into(
             "poly" | "star" => scene.layers.push(parse_poly(&tokens[1..], line_no)?),
             "image" => scene.layers.push(parse_image(&tokens[1..], line_no)?),
             "seq" => scene.layers.push(parse_seq(&tokens[1..], line_no)?),
+            "video" => scene.layers.push(parse_video(&tokens[1..], line_no)?),
             "chart" => scene.layers.push(parse_chart(&tokens[1..], line_no)?),
             "particles" => scene.layers.push(parse_particles(&tokens[1..], line_no)?),
             "grid" => scene.layers.push(parse_grid(&tokens[1..], line_no)?),
@@ -1015,6 +1016,56 @@ fn parse_seq(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
             fps,
             loop_seq,
             speed,
+            w,
+            h,
+            radius,
+            fit,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_video(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("video");
+    let src = kv
+        .get("src")
+        .copied()
+        .or_else(|| pos.get(1).copied())
+        .unwrap_or("")
+        .to_string();
+    let (mut trim_start, mut trim_end) = (0.0f32, None);
+    if let Some(tr) = kv.get("trim")
+        && let Ok((s, e)) = parse_range(tr)
+    {
+        trim_start = s.max(0.0);
+        if e > trim_start {
+            trim_end = Some(e);
+        }
+    }
+    let speed = f32_kv(&kv, "speed", 1.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.05, 16.0);
+    let loop_video = kv
+        .get("loop")
+        .is_none_or(|v| *v != "false" && *v != "0");
+    let w = f32_kv(&kv, "w", 1920.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 1080.0).map_err(|message| ParseError { line, message })?;
+    let radius = f32_kv(&kv, "r", 0.0).map_err(|message| ParseError { line, message })?;
+    let fit = match kv.get("fit").copied().unwrap_or("cover") {
+        "contain" => FitMode::Contain,
+        "stretch" => FitMode::Stretch,
+        _ => FitMode::Cover,
+    };
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Video {
+            src,
+            trim_start,
+            trim_end,
+            speed,
+            loop_video,
             w,
             h,
             radius,

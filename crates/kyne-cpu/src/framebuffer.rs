@@ -24,6 +24,26 @@ impl FrameBuffer {
         self.pixels.fill(color);
     }
 
+    /// Construct a premultiplied linear `FrameBuffer` from sRGB RGBA8 bytes using L1-cached LUTs.
+    pub fn from_rgba8(width: u32, height: u32, rgba: &[u8]) -> Self {
+        let mut pixels = Vec::with_capacity((width as usize) * (height as usize));
+        for px in rgba.as_chunks::<4>().0 {
+            let a = px[3] as f32 / 255.0;
+            pixels.push(LinearRgba::new(
+                srgb_u8_to_linear(px[0]) * a,
+                srgb_u8_to_linear(px[1]) * a,
+                srgb_u8_to_linear(px[2]) * a,
+                a,
+            ));
+        }
+        pixels.resize((width as usize) * (height as usize), LinearRgba::TRANSPARENT);
+        Self {
+            width,
+            height,
+            pixels,
+        }
+    }
+
     pub fn fill_background(&mut self, fill: &Fill) {
         let w = self.width as usize;
         let h = self.height as usize;

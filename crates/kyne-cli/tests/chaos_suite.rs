@@ -527,3 +527,77 @@ fn chaos_cli_diff_gif_and_png_sequence() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn chaos_native_video_layer_decoding_and_compositing() {
+    let dir = std::env::temp_dir().join("kyne_chaos_video_v31");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. Encode a real 1.0s H.264 MP4 whose color animates cleanly from bright cyan -> hot magenta
+    let src_mp4 = dir.join("clip.mp4");
+    let src_scene = parse_scene(
+        r#"
+        canvas 320x180 @30 dur=1.0 bg=#0EA5E9
+        rect r1 x=160 y=90 w=320 h=180 fill=#EC4899 opacity=0.0
+        anim r1.opacity 0.0 -> 1.0 t=0.0..1.0 ease=linear
+        "#,
+    )
+    .unwrap();
+    let mut enc = Mp4StreamEncoder::open(&src_mp4, 320, 180, 30, None, EncoderBackend::Auto)
+        .expect("open MP4 encoder");
+    for fi in 0..src_scene.total_frames() {
+        let fb = render_frame(&src_scene, fi);
+        enc.push_rgba8_frame(&fb.to_rgba8_bytes()).unwrap();
+    }
+    enc.finish().expect("finish clip.mp4");
+
+    // 2. Probe native video metadata
+    #[cfg(target_os = "macos")]
+    {
+        let info = kyne_cpu::probe_video_info(src_mp4.to_str().unwrap())
+            .expect("AVFoundation probe succeeds");
+        assert_eq!(info.width, 320);
+        assert_eq!(info.height, 180);
+        assert!(info.duration_sec >= 0.95);
+    }
+
+    // 3. Composite that live MP4 inside a second scene with rounded corners + frosted card overlay!
+    let comp_script = format!(
+        r#"
+        canvas 640x360 @30 dur=1.0 bg=#050816
+        video bg_clip src="{}" x=320 y=180 w=520 h=292 r=24 fit=cover loop=true
+        rect glass x=320 y=290 w=360 h=64 r=16 fill=#0B1120AA stroke=#FFFFFF44:1.5 backdrop_blur=10
+        text cap "Live Video Composite" x=320 y=290 size=22 weight=700 fill=#FFFFFF
+        "#,
+        src_mp4.display()
+    );
+    let comp_scene = parse_scene(&comp_script).expect("composite scene parses");
+
+    // Sample early frame (cyan-ish) vs late frame (magenta-ish) on CPU -> prove real temporal decoding!
+    let f_early = render_frame(&comp_scene, 1).to_rgba8_bytes();
+    let f_late = render_frame(&comp_scene, 27).to_rgba8_bytes();
+    let center_idx = (140 * 640 + 320) * 4;
+    // Early frame has higher B & G, low R; late frame has high R!
+    assert!(
+        f_late[center_idx] as i32 > f_early[center_idx] as i32 + 60,
+        "expected temporal video progression at center pixel: early={:?}, late={:?}",
+        &f_early[center_idx..center_idx + 4],
+        &f_late[center_idx..center_idx + 4]
+    );
+
+    #[cfg(feature = "gpu")]
+    {
+        let mut gpu = kyne_gpu::GpuRenderer::new(640, 360).expect("GPU init");
+        let g_early = gpu.render_frame_rgba8(&comp_scene, 1).expect("GPU early");
+        let g_late = gpu.render_frame_rgba8(&comp_scene, 27).expect("GPU late");
+        assert!(
+            g_late[center_idx] as i32 > g_early[center_idx] as i32 + 60,
+            "expected GPU temporal video progression: early={:?}, late={:?}",
+            &g_early[center_idx..center_idx + 4],
+            &g_late[center_idx..center_idx + 4]
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -2,6 +2,7 @@ use crate::assets::{list_sequence_frames, load_cached_image};
 use crate::charts::draw_chart_layer;
 use crate::framebuffer::{FrameBuffer, blur_framebuffer};
 use crate::post::{apply_cpu_post_grade, apply_cpu_transitions};
+use crate::video::load_video_frame_rgba8;
 use kyne_audio::{AudioBuffer, mix_scene_audio_cached};
 use kyne_core::{
     Affine2D, AudioVizStyle, BlendMode, EvaluatedLayer, Fill, FitMode, GridStyle, LayerKind,
@@ -228,6 +229,7 @@ fn estimate_layer_screen_bounds(
         LayerKind::Svg { w, h, .. }
         | LayerKind::Image { w, h, .. }
         | LayerKind::Sequence { w, h, .. }
+        | LayerKind::Video { w, h, .. }
         | LayerKind::Chart { w, h, .. }
         | LayerKind::AudioViz { w, h, .. }
         | LayerKind::Rect { w, h, .. } => (-*w * 0.5, -*h * 0.5, *w * 0.5, *h * 0.5),
@@ -493,6 +495,41 @@ fn render_evaluated_layer(
                         );
                     }
                 }
+            }
+        }
+        LayerKind::Video {
+            src,
+            trim_start,
+            trim_end,
+            speed,
+            loop_video,
+            w,
+            h,
+            radius,
+            fit,
+        } => {
+            if let Some((raw, _frame_id)) = load_video_frame_rgba8(
+                src,
+                t,
+                layer.start,
+                *trim_start,
+                *trim_end,
+                *speed,
+                *loop_video,
+            ) {
+                let img = FrameBuffer::from_rgba8(raw.width, raw.height, &raw.rgba);
+                draw_image_layer(
+                    fb,
+                    &img,
+                    xform,
+                    *w,
+                    *h,
+                    *radius,
+                    *fit,
+                    layer.shadow,
+                    opacity,
+                    layer.blend,
+                );
             }
         }
         LayerKind::Chart {

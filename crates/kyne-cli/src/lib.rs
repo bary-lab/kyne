@@ -3,8 +3,8 @@ pub mod mcp;
 use kyne_audio::mix_scene_audio;
 use kyne_core::{KYNE_SPEC, Rgba8, Scene, parse_scene, parse_scene_from_path, serialize_scene};
 use kyne_cpu::{
-    FrameBuffer, evaluate_and_autofix, list_sequence_frames, render_frame, render_frames_parallel,
-    render_frames_rgba8_parallel,
+    FrameBuffer, evaluate_and_autofix, list_sequence_frames, probe_video_info, render_frame,
+    render_frames_parallel, render_frames_rgba8_parallel,
 };
 use kyne_encode::{
     EncoderBackend, Mp4StreamEncoder, VideoCodec, available_encoders, write_animated_gif,
@@ -118,10 +118,21 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
     let input = args.first().ok_or("inspect requires <script.kyne>")?;
     let scene = load_scene_arg(input)?;
     let mut seqs = Vec::new();
+    let mut videos = Vec::new();
     for l in &scene.layers {
         if let kyne_core::LayerKind::Sequence { dir, pattern, .. } = &l.kind {
             let frames = list_sequence_frames(dir, pattern.as_deref());
             seqs.push(serde_json::json!({ "id": l.id, "dir": dir, "frames": frames.len() }));
+        } else if let kyne_core::LayerKind::Video { src, .. } = &l.kind {
+            let info = probe_video_info(src);
+            videos.push(serde_json::json!({
+                "id": l.id,
+                "src": src,
+                "width": info.map(|v| v.width),
+                "height": info.map(|v| v.height),
+                "fps": info.map(|v| v.fps),
+                "duration": info.map(|v| v.duration_sec),
+            }));
         }
     }
     let summary = serde_json::json!({
@@ -135,6 +146,7 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
         "transitions": scene.transitions.len(),
         "audio_tracks": scene.audio.len(),
         "sequences": seqs,
+        "videos": videos,
         "gpu_compiled": cfg!(feature = "gpu"),
         "encoders": available_encoders(),
     });

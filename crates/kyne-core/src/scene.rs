@@ -68,6 +68,7 @@ impl Scene {
                 LayerKind::Rect { w, h, .. }
                 | LayerKind::Image { w, h, .. }
                 | LayerKind::Sequence { w, h, .. }
+                | LayerKind::Video { w, h, .. }
                     if *w >= ow * 0.88 && *h >= oh * 0.88 =>
                 {
                     *w *= cover_s;
@@ -131,6 +132,10 @@ pub struct CanvasConfig {
 
 fn default_motion_samples() -> u32 {
     1
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for CanvasConfig {
@@ -424,6 +429,21 @@ pub enum LayerKind {
         fps: f32,
         loop_seq: bool,
         speed: f32,
+        w: f32,
+        h: f32,
+        radius: f32,
+        fit: FitMode,
+    },
+    Video {
+        src: String,
+        #[serde(default)]
+        trim_start: f32,
+        #[serde(default)]
+        trim_end: Option<f32>,
+        #[serde(default = "default_one")]
+        speed: f32,
+        #[serde(default = "default_true")]
+        loop_video: bool,
         w: f32,
         h: f32,
         radius: f32,

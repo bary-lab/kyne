@@ -704,6 +704,7 @@ fn scale_scene_for_probe(scene: &mut Scene, s: f32) {
             LayerKind::Svg { w, h, .. }
             | LayerKind::Image { w, h, .. }
             | LayerKind::Sequence { w, h, .. }
+            | LayerKind::Video { w, h, .. }
             | LayerKind::Chart { w, h, .. }
             | LayerKind::Particles { w, h, .. }
             | LayerKind::MeshGradient { w, h, .. }

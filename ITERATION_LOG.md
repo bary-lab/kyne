@@ -588,3 +588,17 @@
   - **AI-Native Closed Loop**: `< 1,000`-token `KYNE_SPEC` (tested), Slim 5-tool MCP stdio JSON-RPC server `< 1,000`-token schema (tested + stdio fuzzed), deterministic 6-axis `eval --autofix` (tested), and RGB-SSIM `kyne diff` (tested).
   - **Tests & Lints**: `RUSTFLAGS="-D warnings" cargo test --workspace` (**39/39 passed**), `cargo test -p kyne-cli --no-default-features` (**12/12 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
   - **Strict Local-Only & Isolation Compliance**: **`38`** clean local annotated tags (`v0.1.0` through `v3.0.0`), zero git remotes, zero pushes, zero modifications to `/Users/shuai/Desktop/FE/WorkSpace/bary`.
+
+---
+
+## `v3.1.0` — Native Zero-Dep Hardware Video Layer (`video` Directive: Dual 1080p60 H.264 + HEVC @ `110.8 fps`!)
+- **Changes**:
+  - Added `LayerKind::Video` + `video ID src="clip.mp4" [trim=S..E] [speed=1] [loop=true] w=PX h=PX [r=0] [fit=cover|contain|stretch]` to `kyne-core` (`scene.rs`, `dsl.rs`, `spec.rs` — `KYNE_SPEC` stays strictly `< 1,000` tokens!).
+  - Built zero-dependency native Apple **`AVFoundation` / `CoreVideo` (`AVAssetReader` + `AVAssetReaderTrackOutput` 32BGRA)** hardware video decoder in [`crates/kyne-cpu/src/video.rs`](./crates/kyne-cpu/src/video.rs) via direct Objective-C runtime FFI with automatic hardware `setTimeRange` seeking, `objc_autoreleasePoolPush/Pop` zero-leak memory hygiene, zero-copy PTS frame cache hits, `probe_video_info` exposed in `kyne inspect`, and non-macOS `ffmpeg` fallback.
+  - Composited decoded video frames 100% natively on Metal GPU via `mode 26` bilinear affine shader (with rounded corners, `cover`/`contain`, frosted glass overlays on top of live footage, and ACES/AgX grading) and on `kyne-cpu` (`FrameBuffer::from_rgba8`).
+  - Added end-to-end integration test `chaos_native_video_layer_decoding_and_compositing` verifying real temporal H.264 MP4 decoding & compositing on BOTH CPU and GPU.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` (**40/40 passed**), `cargo test -p kyne-cli --no-default-features` (**13/13 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.03 MiB` (`1,076,816 B`)**, **`kyne` = `2.41 MiB` (`2,528,816 B`, only +752 B!)**.
+  - Live Dual-Video Benchmark & Visual Audit (`v31_video_demo_sheet.png` verified via `read_file`): simultaneously decoded 1080p60 H.264 (`showcase_03_bary_cinema.mp4`) + 1080p60 HEVC (`showcase_01_product_launch_hevc.mp4`) side-by-side with rounded corners + frosted glass overlays and re-encoded 180 frames 1080p60 MP4 in **`1.63 s (110.8 fps)`** with zero FFmpeg!
+- **Next-Round Plan (`v3.2.0`)**: Native Zero-Dep Multi-Format Audio Decoding (**MP3, M4A, AAC, FLAC, AIFF, AND MP4 audio tracks** via Apple `ExtAudioFile` FFI!) + Spectral-Flux Beat / Onset Detector (`kyne-audio::detect_beats` + `kyne inspect --beats`)!

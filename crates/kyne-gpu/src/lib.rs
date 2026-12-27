@@ -5,7 +5,7 @@ use kyne_core::{
 };
 use kyne_cpu::{
     FrameBuffer, RawImageRgba8, compositor::render_layer_tight_rgba8_with_audio,
-    list_sequence_frames, load_cached_image_rgba8,
+    list_sequence_frames, load_cached_image_rgba8, load_video_frame_rgba8,
 };
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -1164,6 +1164,55 @@ impl GpuRenderer {
                     }
                 }
             }
+            LayerKind::Video {
+                src,
+                trim_start,
+                trim_end,
+                speed,
+                loop_video,
+                w,
+                h,
+                radius,
+                fit,
+            } if layer.blur <= 0.5 && layer.shadow.is_none() => {
+                if let Some((img, frame_id)) = load_video_frame_rgba8(
+                    src,
+                    t,
+                    layer.start,
+                    *trim_start,
+                    *trim_end,
+                    *speed,
+                    *loop_video,
+                ) && let Some(inv) = xform.inverse()
+                {
+                    let base0 = (*overlay_total_bytes / 4) as f32;
+                    let mut sh = std::collections::hash_map::DefaultHasher::new();
+                    15u8.hash(&mut sh);
+                    src.hash(&mut sh);
+                    frame_id.hash(&mut sh);
+                    let sig = sh.finish();
+                    *overlay_total_bytes += img.rgba.len();
+                    let img_w = img.width;
+                    let img_h = img.height;
+                    overlay_chunks.push(OverlayChunk {
+                        sig,
+                        bytes: OverlayBytes::Image(img),
+                    });
+                    let (u_scale, v_scale) = compute_fit_uv_scale(img_w, img_h, *w, *h, *fit);
+                    let mut u = self.base_uniform(26);
+                    u.blend = blend_id;
+                    pack_inv(&inv, xform.approx_scale(), opacity, &mut u);
+                    u.geom0 = [
+                        *w * 0.5,
+                        *h * 0.5,
+                        radius.clamp(0.0, (*w * 0.5).min(*h * 0.5)),
+                        0.0,
+                    ];
+                    u.geom1 = [u_scale, v_scale, base0, 0.0];
+                    u.extra = [img_w as f32, img_h as f32, 0.0, 0.0];
+                    passes.push(u);
+                }
+            }
             _ => {
                 // Tight-bbox cached overlay rasterization (40x smaller than full 1080p!)
                 let cache_key = overlay_cache_key(ev, t);
@@ -1484,7 +1533,7 @@ fn needs_cpu_overlay_pass(layer: &kyne_core::Layer) -> bool {
         LayerKind::Rect { .. } | LayerKind::Circle { .. } | LayerKind::Line { .. } => {
             layer.blur > 0.5
         }
-        LayerKind::Image { .. } | LayerKind::Sequence { .. } => {
+        LayerKind::Image { .. } | LayerKind::Sequence { .. } | LayerKind::Video { .. } => {
             layer.blur > 0.5 || layer.shadow.is_some()
         }
         LayerKind::Text { .. }
