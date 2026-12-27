@@ -28,18 +28,8 @@ fn seq_cache() -> &'static RwLock<HashMap<String, Arc<Vec<PathBuf>>>> {
     SEQ_LIST_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
-/// Fast direct PNG -> sRGB RGBA8 cached loader for zero-overhead GPU image/sequence upload.
-pub fn load_cached_image_rgba8(path: &str) -> Option<Arc<RawImageRgba8>> {
-    if path.is_empty() {
-        return None;
-    }
-    if let Ok(cache) = raw_cache().read()
-        && let Some(img) = cache.get(path)
-    {
-        return Some(Arc::clone(img));
-    }
-    let file = File::open(path).ok()?;
-    let mut decoder = png::Decoder::new(BufReader::new(file));
+fn decode_png_reader_rgba8<R: std::io::BufRead + std::io::Seek>(r: R) -> Option<RawImageRgba8> {
+    let mut decoder = png::Decoder::new(r);
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().ok()?;
     let buf_size = reader.output_buffer_size()?;
@@ -68,11 +58,30 @@ pub fn load_cached_image_rgba8(path: &str) -> Option<Arc<RawImageRgba8>> {
         }
         _ => return None,
     }
-    let arc = Arc::new(RawImageRgba8 {
+    Some(RawImageRgba8 {
         width: w,
         height: h,
         rgba,
-    });
+    })
+}
+
+/// Decode in-memory PNG bytes into sRGB RGBA8.
+pub fn decode_png_bytes_rgba8(bytes: &[u8]) -> Option<RawImageRgba8> {
+    decode_png_reader_rgba8(std::io::Cursor::new(bytes))
+}
+
+/// Fast direct PNG -> sRGB RGBA8 cached loader for zero-overhead GPU image/sequence upload.
+pub fn load_cached_image_rgba8(path: &str) -> Option<Arc<RawImageRgba8>> {
+    if path.is_empty() {
+        return None;
+    }
+    if let Ok(cache) = raw_cache().read()
+        && let Some(img) = cache.get(path)
+    {
+        return Some(Arc::clone(img));
+    }
+    let file = File::open(path).ok()?;
+    let arc = Arc::new(decode_png_reader_rgba8(BufReader::new(file))?);
     if let Ok(mut cache) = raw_cache().write() {
         if cache.len() > 256 {
             cache.clear();

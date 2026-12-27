@@ -1,0 +1,140 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: macos-arm64
+            archive: tar.gz
+          - os: ubuntu-latest
+            target: linux-x86_64
+            archive: tar.gz
+          - os: windows-latest
+            target: windows-x86_64
+            archive: zip
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libvulkan-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build kyne-lite & kyne (release-lite)
+        run: |
+          cargo build --profile release-lite -p kyne-cli --no-default-features --bin kyne-lite
+          cargo build --profile release-lite -p kyne-cli --bin kyne
+
+      - name: Package archives (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            VER="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+            TAG="v${VER}"
+          fi
+          TARGET="${{ matrix.target }}"
+          mkdir -p dist
+
+          STAGE_GPU="dist/kyne-${TAG}-${TARGET}"
+          mkdir -p "${STAGE_GPU}"
+          cp target/release-lite/kyne README.md LICENSE "${STAGE_GPU}/"
+          chmod +x "${STAGE_GPU}/kyne"
+          tar -C dist -czf "dist/kyne-${TAG}-${TARGET}.tar.gz" "kyne-${TAG}-${TARGET}"
+
+          STAGE_LITE="dist/kyne-lite-${TAG}-${TARGET}"
+          mkdir -p "${STAGE_LITE}"
+          cp target/release-lite/kyne-lite README.md LICENSE "${STAGE_LITE}/"
+          chmod +x "${STAGE_LITE}/kyne-lite"
+          tar -C dist -czf "dist/kyne-lite-${TAG}-${TARGET}.tar.gz" "kyne-lite-${TAG}-${TARGET}"
+
+          rm -rf "${STAGE_GPU}" "${STAGE_LITE}"
+          ls -lh dist/
+
+      - name: Package archives (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $TAG = $env:GITHUB_REF_NAME
+          } else {
+            $verLine = (Get-Content Cargo.toml | Select-String '^version = ' | Select-Object -First 1).Line
+            $VER = $verLine.Split('"')[1]
+            $TAG = "v$VER"
+          }
+          $TARGET = "${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          $STAGE_GPU = "dist\kyne-$TAG-$TARGET"
+          New-Item -ItemType Directory -Force -Path $STAGE_GPU | Out-Null
+          Copy-Item target\release-lite\kyne.exe, README.md, LICENSE $STAGE_GPU
+          Compress-Archive -Path $STAGE_GPU -DestinationPath "dist\kyne-$TAG-$TARGET.zip" -Force
+
+          $STAGE_LITE = "dist\kyne-lite-$TAG-$TARGET"
+          New-Item -ItemType Directory -Force -Path $STAGE_LITE | Out-Null
+          Copy-Item target\release-lite\kyne-lite.exe, README.md, LICENSE $STAGE_LITE
+          Compress-Archive -Path $STAGE_LITE -DestinationPath "dist\kyne-lite-$TAG-$TARGET.zip" -Force
+
+          Remove-Item -Recurse -Force $STAGE_GPU, $STAGE_LITE
+          Get-ChildItem dist\
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS.txt

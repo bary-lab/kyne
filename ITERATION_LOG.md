@@ -723,3 +723,25 @@
   - **AI-Native Closed Loop**: `< 1,000`-token `KYNE_SPEC` (tested), Slim 5-tool MCP `< 1,000`-token schema (tested + stdio fuzzed), deterministic 6-axis `eval --autofix` (tested), RGB-SSIM `kyne diff` (tested), live TCP `kyne studio` (tested).
   - **Tests & Lints**: `RUSTFLAGS="-D warnings" cargo test --workspace` (**47/47 passed**), `cargo test -p kyne-cli --no-default-features` (**19/19 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
   - **Strict Local-Only & Isolation Compliance**: **`48`** clean local annotated tags (`v0.1.0` through `v4.0.0`), zero git remotes, zero pushes, zero modifications to sibling `../bary`.
+
+---
+
+## `v4.1.0` — Cross-Platform Linux/Windows Hardening, Dual-Tier Chaos Suite & 3-OS CI/Release Automation
+- **Changes**:
+  - **Cross-Platform Linux & Windows Portability Audit**:
+    - `crates/kyne-cpu/src/video.rs` & `assets.rs`: moved macOS-only `HashMap`/`Mutex`/`OnceLock` imports inside `mod macos`, fixed the non-macOS `ffmpeg` fallback to force `-pix_fmt rgba` and decode through a shared `decode_png_bytes_rgba8` helper (fixing RGB24 vs RGBA8 pixel stride bugs on Linux/Windows), and added 2 unit tests (`computes_looped_and_clamped_video_sample_times`, `decodes_in_memory_png_bytes_preserving_alpha`).
+    - `crates/kyne-encode/src/lib.rs` & `ffmpeg_pipe.rs`: gated `PathBuf` to macOS, eliminated unused `codec` & `nv12` warnings on Linux/Windows by implementing `FfmpegPipeEncoder::spawn_with_codec` (H.264 / HEVC / ProRes 4444 RGBA pipe) with atomic unique temp WAV naming (`TEMP_WAV_SEQ`) and `OsStr`-safe args, guarded non-macOS MP4 integration test on `ffmpeg` presence, and added 2 pure-Rust unit tests (`muxes_faststart_mp4_hevc_and_prores_mov_pure_rust`, `rejects_odd_dimensions_cleanly`).
+    - `crates/kyne-audio/src/lib.rs`: passed `OsStr` paths directly to `ffmpeg` in `load_audio_ffmpeg_fallback`.
+    - `crates/kyne-vector/src/fonts.rs`: expanded multi-weight Linux (`DejaVu`, `Liberation`, `Noto`, `Ubuntu`) and Windows (`%WINDIR%\Fonts` `Segoe UI`, `Arial`, `Consolas`, `Microsoft YaHei`) font discovery; made CJK glyph assertions adaptive when no CJK font pack is installed on minimal Linux CI (`fonts-dejavu-core`) and added `lays_out_latin_sans_and_mono_across_all_oses`.
+    - `crates/kyne-gpu/src/lib.rs`: added automatic `force_fallback_adapter: true` fallback in `GpuRenderer::new_async` (enabling Mesa Lavapipe Vulkan on Linux and DX12 WARP on Windows headless runners) and clean software/CPU test fallback when no headless GPU adapter exists.
+    - `crates/kyne-cli/src/lib.rs`: tightened `peak_rss_mb` Unix FFI guard to `all(unix, target_pointer_width = "64")`.
+    - `crates/kyne-cli/tests/chaos_suite.rs`: normalized Windows temp paths with forward slashes inside `.kyne` scripts (`dsl_path`), made MP4/GPU tests portable across all 3 OSes, and added 3 unconditional cross-platform chaos/regression tests (`chaos_cross_platform_cpu_raster_gif_png_seq_and_alpha`, `chaos_cross_platform_transparent_alpha_compositing_blend_modes`, `chaos_cross_platform_malformed_dsl_and_cli_error_resilience`).
+  - **GitHub Actions 3-OS CI & Prebuilt Binary Release Automation**:
+    - Added [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) testing `ubuntu-latest` (`pkg-config libvulkan-dev mesa-vulkan-drivers fonts-dejavu-core`), `macos-latest`, and `windows-latest` for both `--no-default-features` (`kyne-lite`) and default GPU workspace (`clippy`, `test`, and `release-lite` builds).
+    - Added [`.github/workflows/release.yml`](./.github/workflows/release.yml) building and packaging both `kyne` and `kyne-lite` across `macos-arm64`, `linux-x86_64`, and `windows-x86_64` (`.tar.gz` / `.zip`) + `SHA256SUMS.txt` via `softprops/action-gh-release@v2`.
+  - **Version & Docs**: bumped workspace to **`4.1.0`**, added CI/Release badges and prebuilt install instructions to [`README.md`](./README.md) and [`README_ZH.md`](./README_ZH.md).
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace --quiet`: **55/55 passed (0 warnings)** (`+8` new cross-platform tests).
+  - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features --quiet`: **22/22 passed (0 warnings)** (`+3` new lite chaos tests).
+  - `cargo clippy --workspace --all-targets -- -D warnings` & `cargo clippy -p kyne-cli --no-default-features --all-targets -- -D warnings`: **0 warnings**.
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.09 MiB` (`1,144,288 B`)** (`<= 1.5 MB` cap), **`kyne` = `2.48 MiB` (`2,596,288 B`)** (`<= 5.0 MB` cap).

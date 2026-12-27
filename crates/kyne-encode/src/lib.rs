@@ -6,7 +6,9 @@ pub mod mp4_mux;
 
 pub use gif::write_animated_gif;
 use kyne_audio::AudioBuffer;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VideoCodec {
@@ -101,8 +103,14 @@ impl Mp4StreamEncoder {
             return Err("native VideoToolbox backend is only available on macOS".into());
         }
 
-        let inner =
-            ffmpeg_pipe::FfmpegPipeEncoder::spawn(out_path, width, height, fps, audio.as_ref())?;
+        let inner = ffmpeg_pipe::FfmpegPipeEncoder::spawn_with_codec(
+            out_path,
+            width,
+            height,
+            fps,
+            audio.as_ref(),
+            codec,
+        )?;
         Ok(Self::Ffmpeg { inner })
     }
 
@@ -124,13 +132,12 @@ impl Mp4StreamEncoder {
     }
 
     pub fn push_nv12_frame(&mut self, nv12: &[u8]) -> Result<(), String> {
-        match self {
-            #[cfg(target_os = "macos")]
-            Self::AppleHw { video, .. } => video.push_nv12_frame(nv12),
-            Self::Ffmpeg { .. } => {
-                Err("direct NV12 fastpath is only used with native hardware encoder".into())
-            }
+        #[cfg(target_os = "macos")]
+        if let Self::AppleHw { video, .. } = self {
+            return video.push_nv12_frame(nv12);
         }
+        let _ = nv12;
+        Err("direct NV12 fastpath is only used with native hardware encoder".into())
     }
 
     pub fn push_rgba8_frame(&mut self, rgba8: &[u8]) -> Result<(), String> {
@@ -138,6 +145,9 @@ impl Mp4StreamEncoder {
             #[cfg(target_os = "macos")]
             Self::AppleHw { video, .. } => video.push_rgba8_frame(rgba8),
             Self::Ffmpeg { inner } => {
+                if inner.expects_rgba() {
+                    return inner.push_rgba8_frame(rgba8);
+                }
                 let mut rgb = Vec::with_capacity((rgba8.len() / 4) * 3);
                 for px in rgba8.as_chunks::<4>().0 {
                     rgb.push(px[0]);
@@ -231,6 +241,16 @@ mod tests {
 
     #[test]
     fn encodes_valid_native_mp4_with_aac_audio() {
+        #[cfg(not(target_os = "macos"))]
+        if std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_err()
+        {
+            return;
+        }
         let w = 320u32;
         let h = 180u32;
         let fps = 30u32;
@@ -317,5 +337,107 @@ mod tests {
         assert_eq!(&bytes[0..6], b"GIF89a");
         assert_eq!(*bytes.last().unwrap(), 0x3B);
         let _ = std::fs::remove_file(&out);
+    }
+
+    #[test]
+    fn muxes_faststart_mp4_hevc_and_prores_mov_pure_rust() {
+        let samples = vec![
+            mp4_mux::EncodedVideoSample {
+                data: vec![0, 0, 0, 4, 0x65, 0x88, 0x84, 0x21],
+                is_sync: true,
+            },
+            mp4_mux::EncodedVideoSample {
+                data: vec![0, 0, 0, 4, 0x41, 0x9A, 0x22, 0x10],
+                is_sync: false,
+            },
+        ];
+        let audio = vec![mp4_mux::EncodedAudioSample {
+            data: vec![0x21, 0x10, 0x05, 0x00],
+        }];
+
+        // 1. H.264 FastStart MP4 with AAC
+        let out_h264 = std::env::temp_dir().join("kyne_test_mux_h264.mp4");
+        mp4_mux::write_mp4_faststart(
+            &out_h264,
+            &mp4_mux::Mp4TrackInput {
+                width: 320,
+                height: 180,
+                fps: 30,
+                is_prores4444: false,
+                vps: &[],
+                sps: &[0x67, 0x64, 0x00, 0x28],
+                pps: &[0x68, 0xEE, 0x3C, 0x80],
+                video_samples: &samples,
+                audio_sample_rate: 48_000,
+                audio_samples: &audio,
+            },
+        )
+        .expect("mux h264");
+        let h264_bytes = std::fs::read(&out_h264).unwrap();
+        assert_eq!(&h264_bytes[4..8], b"ftyp");
+        assert!(h264_bytes.windows(4).any(|w| w == b"avc1"));
+        assert!(h264_bytes.windows(4).any(|w| w == b"avcC"));
+        assert!(h264_bytes.windows(4).any(|w| w == b"mp4a"));
+        let moov = h264_bytes.windows(4).position(|w| w == b"moov").unwrap();
+        let mdat = h264_bytes.windows(4).position(|w| w == b"mdat").unwrap();
+        assert!(moov < mdat, "FastStart violated in H.264 mux");
+        let _ = std::fs::remove_file(&out_h264);
+
+        // 2. HEVC FastStart MP4
+        let out_hevc = std::env::temp_dir().join("kyne_test_mux_hevc.mp4");
+        mp4_mux::write_mp4_faststart(
+            &out_hevc,
+            &mp4_mux::Mp4TrackInput {
+                width: 320,
+                height: 180,
+                fps: 30,
+                is_prores4444: false,
+                vps: &[0x40, 0x01, 0x0C, 0x01],
+                sps: &[0x42, 0x01, 0x01, 0x01],
+                pps: &[0x44, 0x01, 0xC1, 0x72],
+                video_samples: &samples,
+                audio_sample_rate: 48_000,
+                audio_samples: &[],
+            },
+        )
+        .expect("mux hevc");
+        let hevc_bytes = std::fs::read(&out_hevc).unwrap();
+        assert!(hevc_bytes.windows(4).any(|w| w == b"hvc1"));
+        assert!(hevc_bytes.windows(4).any(|w| w == b"hvcC"));
+        let _ = std::fs::remove_file(&out_hevc);
+
+        // 3. QuickTime ProRes 4444 Alpha MOV
+        let out_mov = std::env::temp_dir().join("kyne_test_mux_prores.mov");
+        mp4_mux::write_mp4_faststart(
+            &out_mov,
+            &mp4_mux::Mp4TrackInput {
+                width: 320,
+                height: 180,
+                fps: 30,
+                is_prores4444: true,
+                vps: &[],
+                sps: &[],
+                pps: &[],
+                video_samples: &samples,
+                audio_sample_rate: 48_000,
+                audio_samples: &[],
+            },
+        )
+        .expect("mux prores4444");
+        let mov_bytes = std::fs::read(&out_mov).unwrap();
+        assert!(mov_bytes.windows(4).any(|w| w == b"ap4h"));
+        let _ = std::fs::remove_file(&out_mov);
+    }
+
+    #[test]
+    fn rejects_odd_dimensions_cleanly() {
+        let out = std::env::temp_dir().join("kyne_test_odd.mp4");
+        let res = Mp4StreamEncoder::open(&out, 321, 180, 30, None, EncoderBackend::Auto);
+        assert!(res.is_err(), "odd width must fail validation");
+        #[cfg(not(target_os = "macos"))]
+        {
+            let res_hw = Mp4StreamEncoder::open(&out, 320, 180, 30, None, EncoderBackend::NativeHw);
+            assert!(res_hw.is_err(), "NativeHw must error cleanly on non-macOS");
+        }
     }
 }

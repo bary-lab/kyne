@@ -193,6 +193,23 @@ fn load_ttc_weights(
     vec
 }
 
+fn load_weight_family(candidates: &[(u16, PathBuf)], probe_char: char) -> Vec<(u16, LoadedFont)> {
+    let mut weights = Vec::new();
+    for (w, p) in candidates {
+        if let Some(f) = load_font_file(p, 0, probe_char) {
+            weights.push((*w, f));
+        }
+    }
+    weights.sort_by_key(|(w, _)| *w);
+    weights
+}
+
+fn windows_fonts_dir() -> PathBuf {
+    std::env::var_os("WINDIR")
+        .map(|w| PathBuf::from(w).join("Fonts"))
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows\Fonts"))
+}
+
 fn discover_system_fonts() -> FontBank {
     // Prefer rich multi-weight sans collections (HelveticaNeue / Avenir Next / SFNS if supported).
     let mut sans_weights = Vec::new();
@@ -211,18 +228,46 @@ fn discover_system_fonts() -> FontBank {
         }
     }
     if sans_weights.is_empty() {
-        let single_candidates = [
-            "/System/Library/Fonts/SFNS.ttf",
-            "/System/Library/Fonts/Supplemental/Arial.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-            "C:\\Windows\\Fonts\\segoeui.ttf",
+        let win_fonts = windows_fonts_dir();
+        let sans_families: Vec<Vec<(u16, PathBuf)>> = vec![
+            vec![
+                (300, win_fonts.join("segoeuil.ttf")),
+                (400, win_fonts.join("segoeui.ttf")),
+                (600, win_fonts.join("seguisb.ttf")),
+                (700, win_fonts.join("segoeuib.ttf")),
+            ],
+            vec![
+                (400, win_fonts.join("arial.ttf")),
+                (700, win_fonts.join("arialbd.ttf")),
+            ],
+            vec![
+                (400, PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")),
+                (700, PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")),
+            ],
+            vec![
+                (400, PathBuf::from("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")),
+                (700, PathBuf::from("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf")),
+            ],
+            vec![
+                (400, PathBuf::from("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf")),
+                (700, PathBuf::from("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf")),
+            ],
+            vec![
+                (400, PathBuf::from("/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf")),
+                (700, PathBuf::from("/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf")),
+            ],
+            vec![
+                (400, PathBuf::from("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf")),
+                (700, PathBuf::from("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf")),
+            ],
+            vec![(400, PathBuf::from("/System/Library/Fonts/SFNS.ttf"))],
+            vec![(400, PathBuf::from("/System/Library/Fonts/Supplemental/Arial.ttf"))],
         ];
-        if let Some(f) = single_candidates
-            .iter()
-            .find_map(|p| load_font_file(FsPath::new(p), 0, 'A'))
-        {
-            sans_weights.push((400, f));
+        for fam in sans_families {
+            sans_weights = load_weight_family(&fam, 'A');
+            if !sans_weights.is_empty() {
+                break;
+            }
         }
     }
 
@@ -238,17 +283,30 @@ fn discover_system_fonts() -> FontBank {
         }
     }
     if mono_weights.is_empty() {
-        let mono_single = [
-            "/System/Library/Fonts/SFNSMono.ttf",
-            "/System/Library/Fonts/Monaco.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-            "C:\\Windows\\Fonts\\consola.ttf",
+        let win_fonts = windows_fonts_dir();
+        let mono_families: Vec<Vec<(u16, PathBuf)>> = vec![
+            vec![
+                (400, win_fonts.join("consola.ttf")),
+                (700, win_fonts.join("consolab.ttf")),
+            ],
+            vec![(400, win_fonts.join("lucon.ttf"))],
+            vec![
+                (400, PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf")),
+                (700, PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf")),
+            ],
+            vec![
+                (400, PathBuf::from("/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf")),
+                (700, PathBuf::from("/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf")),
+            ],
+            vec![(400, PathBuf::from("/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf"))],
+            vec![(400, PathBuf::from("/System/Library/Fonts/SFNSMono.ttf"))],
+            vec![(400, PathBuf::from("/System/Library/Fonts/Monaco.ttf"))],
         ];
-        if let Some(f) = mono_single
-            .iter()
-            .find_map(|p| load_font_file(FsPath::new(p), 0, '0'))
-        {
-            mono_weights.push((400, f));
+        for fam in mono_families {
+            mono_weights = load_weight_family(&fam, '0');
+            if !mono_weights.is_empty() {
+                break;
+            }
         }
     }
 
@@ -257,15 +315,20 @@ fn discover_system_fonts() -> FontBank {
         cjk_weights = load_ttc_weights(&pf, true, '永', true);
     }
     if cjk_weights.is_empty() {
+        let win_fonts = windows_fonts_dir();
         let cjk_fallbacks = [
-            "/System/Library/Fonts/Hiragino Sans GB.ttc",
-            "/System/Library/Fonts/STHeiti Medium.ttc",
-            "/System/Library/Fonts/STHeiti Light.ttc",
-            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-            "C:\\Windows\\Fonts\\msyh.ttc",
+            PathBuf::from("/System/Library/Fonts/Hiragino Sans GB.ttc"),
+            PathBuf::from("/System/Library/Fonts/STHeiti Medium.ttc"),
+            PathBuf::from("/System/Library/Fonts/STHeiti Light.ttc"),
+            PathBuf::from("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
+            PathBuf::from("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"),
+            PathBuf::from("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
+            PathBuf::from("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
+            win_fonts.join("msyh.ttc"),
+            win_fonts.join("simsun.ttc"),
+            win_fonts.join("YuGothR.ttc"),
         ];
-        for p in cjk_fallbacks {
-            let pb = FsPath::new(p);
+        for pb in &cjk_fallbacks {
             if pb.exists() {
                 cjk_weights = load_ttc_weights(pb, true, '永', true);
                 if !cjk_weights.is_empty() {
@@ -853,8 +916,46 @@ mod tests {
             tabular: true,
         };
         let layout = layout_text("Kyne 2.0 极速渲染引擎", &style, true);
-        assert!(layout.width > 300.0, "width={}", layout.width);
         let rasterized = layout.glyphs.iter().filter(|g| g.mask.is_some()).count();
-        assert_eq!(rasterized, 13, "expected all 13 non-space glyphs rasterized");
+        assert!(
+            rasterized >= 7,
+            "expected at least all 7 Latin glyphs rasterized, got {rasterized}"
+        );
+        if !font_bank().cjk_weights.is_empty() {
+            assert!(layout.width > 300.0, "width={}", layout.width);
+            assert_eq!(rasterized, 13, "expected all 13 non-space glyphs rasterized");
+        } else {
+            assert!(layout.width > 120.0, "width={}", layout.width);
+        }
+    }
+
+    #[test]
+    fn lays_out_latin_sans_and_mono_across_all_oses() {
+        let sans_style = TextStyle {
+            size: 48.0,
+            weight: 700,
+            align: TextAlign::Left,
+            tracking: 0.0,
+            line_height: 1.2,
+            max_width: None,
+            font_path: None,
+            mono: false,
+            tabular: false,
+        };
+        let sans = layout_text("Kyne 4.1 Motion", &sans_style, true);
+        let sans_masks = sans.glyphs.iter().filter(|g| g.mask.is_some()).count();
+        assert_eq!(sans_masks, 13, "expected 13 sans glyph masks");
+        assert!(sans.width > 200.0, "sans width={}", sans.width);
+
+        let mono_style = TextStyle {
+            mono: true,
+            tabular: true,
+            weight: 400,
+            ..sans_style
+        };
+        let mono = layout_text("FPS 220.6", &mono_style, true);
+        let mono_masks = mono.glyphs.iter().filter(|g| g.mask.is_some()).count();
+        assert_eq!(mono_masks, 8, "expected 8 mono glyph masks");
+        assert!(mono.width > 140.0, "mono width={}", mono.width);
     }
 }

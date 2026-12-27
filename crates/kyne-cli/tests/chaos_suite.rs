@@ -1,9 +1,48 @@
 use kyne_audio::mix_scene_audio;
 use kyne_core::{KYNE_SPEC, parse_scene, parse_scene_from_path};
-use kyne_cpu::{evaluate_and_autofix, render_frame};
+use kyne_cpu::{FrameBuffer, evaluate_and_autofix, render_frame};
 use kyne_encode::{EncoderBackend, Mp4StreamEncoder};
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
+
+fn has_mp4_encoder() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
+fn dsl_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+#[cfg(feature = "gpu")]
+fn try_gpu(w: u32, h: u32) -> Option<kyne_gpu::GpuRenderer> {
+    #[cfg(target_os = "macos")]
+    {
+        Some(kyne_gpu::GpuRenderer::new(w, h).expect("Metal GPU available on macOS"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        match kyne_gpu::GpuRenderer::new(w, h) {
+            Ok(gpu) => Some(gpu),
+            Err(e) => {
+                eprintln!("skipping GPU assertion on headless runner without adapter: {e}");
+                None
+            }
+        }
+    }
+}
 
 #[test]
 fn chaos_malformed_and_adversarial_dsl_never_panics() {
@@ -162,6 +201,9 @@ fn chaos_eval_autofix_converges_deterministically_on_all_defects() {
 
 #[test]
 fn chaos_odd_canvas_dimensions_and_faststart_mp4() {
+    if !has_mp4_encoder() {
+        return;
+    }
     let tmp_dir = std::env::temp_dir().join("kyne_chaos_mp4");
     let _ = std::fs::create_dir_all(&tmp_dir);
     let out_mp4 = tmp_dir.join("odd_dim.mp4");
@@ -317,7 +359,9 @@ fn cross_tier_cpu_vs_gpu_visual_parity() {
     .expect("parity scene parses");
 
     let cpu_rgba = render_frame(&scene, 0).to_rgba8_bytes();
-    let mut gpu = kyne_gpu::GpuRenderer::new(640, 360).expect("GPU available");
+    let Some(mut gpu) = try_gpu(640, 360) else {
+        return;
+    };
     let gpu_rgba = gpu.render_frame_rgba8(&scene, 0).expect("GPU render");
     assert_eq!(cpu_rgba.len(), gpu_rgba.len());
 
@@ -397,8 +441,7 @@ fn chaos_v2_features_end_to_end_cpu_and_gpu() {
     assert!(cpu_lit > 20_000, "CPU v2 render unexpectedly dark: {cpu_lit}");
 
     #[cfg(feature = "gpu")]
-    {
-        let mut gpu = kyne_gpu::GpuRenderer::new(640, 360).expect("GPU init");
+    if let Some(mut gpu) = try_gpu(640, 360) {
         let gpu_rgba = gpu.render_frame_rgba8(&scene, 45).expect("GPU v2 render");
         let gpu_lit = gpu_rgba
             .as_chunks::<4>()
@@ -509,7 +552,8 @@ fn chaos_cli_diff_gif_and_png_sequence() {
     assert_eq!(&gif_bytes[..6], b"GIF89a");
 
     // 4. PNG Frame Sequence export (`--aspect 1:1`)
-    let seq_pat = dir.join("seq/f_%04d.png");
+    let seq_dir = dir.join("seq");
+    let seq_pat = seq_dir.join("f_%04d.png");
     let st_seq = Command::new(bin)
         .args([
             "render",
@@ -522,14 +566,17 @@ fn chaos_cli_diff_gif_and_png_sequence() {
         .status()
         .expect("run png sequence render");
     assert!(st_seq.success(), "png sequence render failed");
-    assert!(dir.join("seq/f_0000.png").exists());
-    assert!(dir.join("seq/f_0003.png").exists());
+    assert!(seq_dir.join("f_0000.png").exists());
+    assert!(seq_dir.join("f_0003.png").exists());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn chaos_native_video_layer_decoding_and_compositing() {
+    if !has_mp4_encoder() {
+        return;
+    }
     let dir = std::env::temp_dir().join("kyne_chaos_video_v31");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -570,7 +617,7 @@ fn chaos_native_video_layer_decoding_and_compositing() {
         rect glass x=320 y=290 w=360 h=64 r=16 fill=#0B1120AA stroke=#FFFFFF44:1.5 backdrop_blur=10
         text cap "Live Video Composite" x=320 y=290 size=22 weight=700 fill=#FFFFFF
         "#,
-        src_mp4.display()
+        dsl_path(&src_mp4)
     );
     let comp_scene = parse_scene(&comp_script).expect("composite scene parses");
 
@@ -587,8 +634,7 @@ fn chaos_native_video_layer_decoding_and_compositing() {
     );
 
     #[cfg(feature = "gpu")]
-    {
-        let mut gpu = kyne_gpu::GpuRenderer::new(640, 360).expect("GPU init");
+    if let Some(mut gpu) = try_gpu(640, 360) {
         let g_early = gpu.render_frame_rgba8(&comp_scene, 1).expect("GPU early");
         let g_late = gpu.render_frame_rgba8(&comp_scene, 27).expect("GPU late");
         assert!(
@@ -604,6 +650,9 @@ fn chaos_native_video_layer_decoding_and_compositing() {
 
 #[test]
 fn chaos_native_mp4_aac_audio_decode_and_beat_detection() {
+    if !has_mp4_encoder() {
+        return;
+    }
     let dir = std::env::temp_dir().join("kyne_chaos_audio_v32");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -719,8 +768,7 @@ fn chaos_track_matte_masking_cpu_and_gpu() {
     );
 
     #[cfg(feature = "gpu")]
-    {
-        let mut gpu = kyne_gpu::GpuRenderer::new(640, 360).expect("GPU init");
+    if let Some(mut gpu) = try_gpu(640, 360) {
         let gpu_rgba = gpu.render_frame_rgba8(&scene, 0).expect("GPU matte render");
         assert!(
             gpu_rgba[corner] < 5 && gpu_rgba[corner + 1] < 5 && gpu_rgba[corner + 2] < 5,
@@ -766,8 +814,7 @@ fn chaos_perspective_25d_tilt_cpu_and_gpu() {
     );
 
     #[cfg(feature = "gpu")]
-    {
-        let mut gpu = kyne_gpu::GpuRenderer::new(640, 360).expect("GPU init");
+    if let Some(mut gpu) = try_gpu(640, 360) {
         let gpu_rgba = gpu.render_frame_rgba8(&scene, 0).expect("GPU 2.5D render");
         let g_left = column_height(&gpu_rgba, 220);
         let g_right = column_height(&gpu_rgba, 420);
@@ -878,8 +925,7 @@ fn chaos_transparent_canvas_and_prores4444_alpha_mov() {
     assert_eq!(center_a, 255, "CPU opaque badge must have alpha=255");
 
     #[cfg(feature = "gpu")]
-    {
-        let mut gpu = kyne_gpu::GpuRenderer::new(320, 180).expect("GPU init");
+    if let Some(mut gpu) = try_gpu(320, 180) {
         let gpu_rgba = gpu.render_frame_rgba8(&scene, 0).expect("GPU alpha render");
         assert_eq!(
             gpu_rgba[(8 * 320 + 8) * 4 + 3],
@@ -941,6 +987,200 @@ fn chaos_transparent_canvas_and_prores4444_alpha_mov() {
             "ProRes 4444 decoded foreground should remain opaque, got alpha={dec_center_a}"
         );
     }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chaos_cross_platform_cpu_raster_gif_png_seq_and_alpha() {
+    let bin = env!("CARGO_BIN_EXE_kyne-lite");
+    let dir = std::env::temp_dir().join("kyne_chaos_xplat_v41");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let script_path = dir.join("alpha_motion.kyne");
+    std::fs::write(
+        &script_path,
+        r#"
+        canvas 240x136 @10 dur=0.5 bg=transparent
+        rect mover x=70 y=68 w=80 h=52 r=14 fill=linear(135,#38BDF8,#6366F1) stroke=#FFFFFFAA:2
+        text lbl "XPLAT" x=70 y=68 size=16 weight=700 fill=#FFFFFF
+        anim mover.x 70 -> 170 t=0.0..0.5 ease=linear
+        anim lbl.x 70 -> 170 t=0.0..0.5 ease=linear
+        "#,
+    )
+    .unwrap();
+
+    // 1. Pure-Rust Animated GIF89a via --cpu (zero VideoToolbox, zero FFmpeg)
+    let out_gif = dir.join("xplat.gif");
+    let st_gif = Command::new(bin)
+        .args([
+            "render",
+            script_path.to_str().unwrap(),
+            "--cpu",
+            "-o",
+            out_gif.to_str().unwrap(),
+            "--gif-fps",
+            "10",
+            "--gif-w",
+            "180",
+        ])
+        .status()
+        .expect("run cpu gif render");
+    assert!(st_gif.success(), "CPU GIF89a export failed");
+    let gif_bytes = std::fs::read(&out_gif).expect("read GIF");
+    assert!(gif_bytes.len() > 500, "GIF too small: {}", gif_bytes.len());
+    assert_eq!(&gif_bytes[..6], b"GIF89a");
+    assert!(
+        gif_bytes.windows(11).any(|w| w == b"NETSCAPE2.0"),
+        "GIF missing NETSCAPE2.0 loop extension"
+    );
+    assert_eq!(*gif_bytes.last().unwrap(), 0x3B, "GIF missing 0x3B trailer");
+
+    // 2. Transparent PNG Frame Sequence export via --cpu
+    let seq_dir = dir.join("frames");
+    let seq_pat = seq_dir.join("frame_%04d.png");
+    let st_seq = Command::new(bin)
+        .args([
+            "render",
+            script_path.to_str().unwrap(),
+            "--cpu",
+            "-o",
+            seq_pat.to_str().unwrap(),
+        ])
+        .status()
+        .expect("run cpu png sequence render");
+    assert!(st_seq.success(), "CPU PNG sequence export failed");
+
+    let f0_path = seq_dir.join("frame_0000.png");
+    let f4_path = seq_dir.join("frame_0004.png");
+    assert!(f0_path.exists() && f4_path.exists(), "expected frame_0000..0004");
+
+    let f0 = FrameBuffer::load_png(&f0_path).expect("reload frame_0000.png").to_rgba8_bytes();
+    let f4 = FrameBuffer::load_png(&f4_path).expect("reload frame_0004.png").to_rgba8_bytes();
+    // Top-left corner (4, 4) stays fully transparent in both frames
+    assert_eq!(f0[(4 * 240 + 4) * 4 + 3], 0, "frame 0 corner must be transparent");
+    assert_eq!(f4[(4 * 240 + 4) * 4 + 3], 0, "frame 4 corner must be transparent");
+    // Mover starts at x=70 (opaque in f0, transparent in f4) and moves right toward x=170
+    assert_eq!(f0[(68 * 240 + 70) * 4 + 3], 255, "mover opaque at start x=70");
+    assert_eq!(f4[(68 * 240 + 165) * 4 + 3], 255, "mover opaque near end x=165");
+    assert_eq!(f4[(68 * 240 + 40) * 4 + 3], 0, "old mover position transparent in f4");
+
+    // 3. Re-ingest exported PNG sequence via `seq` directive with portable forward-slash path
+    let reingest = parse_scene(&format!(
+        r#"
+        canvas 240x136 @10 dur=0.5 bg=#090D16
+        seq imported dir="{}" fps=10 x=120 y=68 w=240 h=136 fit=contain
+        "#,
+        dsl_path(&seq_dir)
+    ))
+    .expect("reingest sequence parses");
+    let re_rgba = render_frame(&reingest, 4).to_rgba8_bytes();
+    let p_end = (68 * 240 + 165) * 4;
+    assert!(
+        re_rgba[p_end + 2] > 140,
+        "re-ingested PNG sequence should render mover at x=165: {:?}",
+        &re_rgba[p_end..p_end + 4]
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chaos_cross_platform_transparent_alpha_compositing_blend_modes() {
+    let scene = parse_scene(
+        r#"
+        canvas 320x180 @30 dur=0.5 bg=transparent
+        grade none exp=1.0
+        rect translucent x=120 y=90 w=140 h=90 r=16 fill=#38BDF880
+        rect opaque_fg x=200 y=90 w=100 h=70 r=14 fill=#F472B6FF
+        "#,
+    )
+    .expect("transparent compositing scene parses");
+
+    let cpu_rgba = render_frame(&scene, 0).to_rgba8_bytes();
+    let corner_a = cpu_rgba[(6 * 320 + 6) * 4 + 3];
+    let semi_a = cpu_rgba[(90 * 320 + 80) * 4 + 3];
+    let solid_a = cpu_rgba[(90 * 320 + 210) * 4 + 3];
+    assert_eq!(corner_a, 0, "CPU empty corner must remain alpha=0");
+    assert!(
+        semi_a > 90 && semi_a < 165,
+        "CPU semi-transparent layer expected ~50% alpha, got {semi_a}"
+    );
+    assert_eq!(solid_a, 255, "CPU opaque foreground must remain alpha=255");
+
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(320, 180) {
+        let gpu_rgba = gpu.render_frame_rgba8(&scene, 0).expect("GPU alpha composite");
+        assert_eq!(gpu_rgba[(6 * 320 + 6) * 4 + 3], 0, "GPU corner alpha=0");
+        let g_semi_a = gpu_rgba[(90 * 320 + 80) * 4 + 3];
+        assert!(
+            g_semi_a > 90 && g_semi_a < 165,
+            "GPU semi-transparent layer expected ~50% alpha, got {g_semi_a}"
+        );
+        assert_eq!(gpu_rgba[(90 * 320 + 210) * 4 + 3], 255, "GPU opaque alpha=255");
+    }
+}
+
+#[test]
+fn chaos_cross_platform_malformed_dsl_and_cli_error_resilience() {
+    let bin = env!("CARGO_BIN_EXE_kyne-lite");
+    let dir = std::env::temp_dir().join("kyne_chaos_malformed_v41");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let malformed_cases = [
+        ("unknown_directive.kyne", "canvas 320x180 @30 dur=1\nbogus_layer x=1 y=2\n"),
+        ("broken_json.kyne", "{ \"canvas\": { \"width\": \"oops\" "),
+        ("unterminated_quote.kyne", "canvas 320x180 @30 dur=1\ntext t \"missing end quote\n"),
+        ("bad_let.kyne", "let missing_equals_sign\n"),
+        ("bad_easing.kyne", "canvas 320x180 @30 dur=1\nrect r w=20 h=20\nanim r.x 0 -> 10 t=0..1 ease=turbo_invalid\n"),
+    ];
+
+    for (name, body) in malformed_cases {
+        assert!(
+            parse_scene(body).is_err(),
+            "malformed case `{name}` should return Err without panicking"
+        );
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        let out = Command::new(bin)
+            .args(["eval", p.to_str().unwrap()])
+            .output()
+            .expect("run kyne-lite eval on malformed file");
+        assert!(
+            !out.status.success(),
+            "CLI must exit non-zero for malformed `{name}`"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("error:"),
+            "CLI should print diagnostic error for `{name}`, got: {stderr}"
+        );
+    }
+
+    // Invalid subcommand & invalid --aspect flag
+    let bad_sub = Command::new(bin)
+        .arg("nonexistent_subcommand")
+        .output()
+        .expect("run unknown subcommand");
+    assert!(!bad_sub.status.success());
+
+    let valid_path = dir.join("ok.kyne");
+    std::fs::write(&valid_path, "canvas 160x90 @10 dur=0.2 bg=#111827\nrect r x=80 y=45 w=40 h=20 fill=#38BDF8\n").unwrap();
+    let bad_aspect = Command::new(bin)
+        .args([
+            "render",
+            valid_path.to_str().unwrap(),
+            "--aspect",
+            "99:1",
+            "--cpu",
+            "-o",
+            dir.join("out.png").to_str().unwrap(),
+        ])
+        .output()
+        .expect("run bad aspect");
+    assert!(!bad_aspect.status.success());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

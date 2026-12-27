@@ -4,9 +4,8 @@
 //! On Linux/Windows, falls back cleanly to system `ffmpeg` if present on PATH.
 
 use crate::assets::RawImageRgba8;
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy)]
 pub struct VideoInfo {
@@ -50,7 +49,6 @@ pub fn probe_video_info(path: &str) -> Option<VideoInfo> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = path;
         None
     }
 }
@@ -99,8 +97,10 @@ pub fn load_video_frame_rgba8(
 #[cfg(target_os = "macos")]
 mod macos {
     use super::*;
+    use std::collections::HashMap;
     use std::ffi::{CString, c_char, c_void};
     use std::ptr;
+    use std::sync::{Mutex, OnceLock};
 
     type Id = *mut c_void;
     type Sel = *const c_void;
@@ -661,6 +661,8 @@ mod fallback {
                 path,
                 "-frames:v",
                 "1",
+                "-pix_fmt",
+                "rgba",
                 "-f",
                 "image2pipe",
                 "-vcodec",
@@ -672,19 +674,35 @@ mod fallback {
         if !out.status.success() || out.stdout.is_empty() {
             return None;
         }
-        let mut dec = png::Decoder::new(std::io::Cursor::new(&out.stdout));
-        dec.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
-        let mut reader = dec.read_info().ok()?;
-        let mut buf = vec![0; reader.output_buffer_size()?];
-        let info = reader.next_frame(&mut buf).ok()?;
-        buf.truncate(info.buffer_size());
-        Some((
-            Arc::new(RawImageRgba8 {
-                width: info.width,
-                height: info.height,
-                rgba: buf,
-            }),
-            (t * 1000.0) as u64,
-        ))
+        let img = crate::assets::decode_png_bytes_rgba8(&out.stdout)?;
+        Some((Arc::new(img), (t * 1000.0) as u64))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::framebuffer::FrameBuffer;
+    use kyne_core::Rgba8;
+
+    #[test]
+    fn computes_looped_and_clamped_video_sample_times() {
+        let clamped = compute_video_sample_time(5.0, 0.0, 0.5, Some(2.5), 1.0, false, 10.0);
+        assert!((clamped - 2.498).abs() < 0.01, "clamped={clamped}");
+
+        let looped = compute_video_sample_time(3.0, 0.0, 0.5, Some(2.5), 1.0, true, 10.0);
+        assert!((looped - 1.5).abs() < 0.01, "looped={looped}");
+    }
+
+    #[test]
+    fn decodes_in_memory_png_bytes_preserving_alpha() {
+        let mut fb = FrameBuffer::new(4, 4);
+        fb.clear(Rgba8::new(56, 189, 248, 128).to_linear());
+        let png = fb.encode_png_bytes().expect("encode png");
+        let raw = crate::assets::decode_png_bytes_rgba8(&png).expect("decode png");
+        assert_eq!(raw.width, 4);
+        assert_eq!(raw.height, 4);
+        assert_eq!(raw.rgba.len(), 64);
+        assert!(raw.rgba[3] >= 126 && raw.rgba[3] <= 130);
     }
 }

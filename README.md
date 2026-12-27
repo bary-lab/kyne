@@ -1,11 +1,15 @@
-# kyne `v4.0`
+# kyne `v4.1`
+
+[![CI](https://github.com/bary-lab/kyne/actions/workflows/ci.yml/badge.svg)](https://github.com/bary-lab/kyne/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/bary-lab/kyne)](https://github.com/bary-lab/kyne/releases/latest)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](./LICENSE)
 
 **AI-Native Headless GPU Programmatic Video & Motion Graphics Engine — Written in Pure Rust.**
 
 > **One binary. Zero Chromium. Zero Node. Zero Python. Zero FFmpeg required.**  
-> **`1.08 MiB` CPU Lite (`51.6 fps`) · `2.46 MiB` Metal/Vulkan/DX12 GPU (`220.6 fps`) · Hardware MP4/HEVC Decode · ProRes 4444 Alpha `.mov` (`266 fps`) · Flexbox · Track Mattes · 2.5D Tilt · Embedded `kyne studio` · `< 1,000`-token DSL & Slim 5-Tool MCP**
+> **`1.09 MiB` CPU Lite (`51.6 fps`) · `2.48 MiB` Metal/Vulkan/DX12 GPU (`220.6 fps`) · 3-OS Prebuilt Releases (macOS / Linux / Windows) · Hardware MP4/HEVC Decode · ProRes 4444 Alpha `.mov` (`266 fps`) · Flexbox · Track Mattes · 2.5D Tilt · Embedded `kyne studio` · `< 1,000`-token DSL & Slim 5-Tool MCP**
 
-English | [简体中文](./README_ZH.md) · [Benchmark Report](./BENCHMARK_REPORT.md) · [Competitor Analysis](./COMPETITOR_ANALYSIS.md) · [48-Release Iteration Log](./ITERATION_LOG.md)
+English | [简体中文](./README_ZH.md) · [Benchmark Report](./BENCHMARK_REPORT.md) · [Competitor Analysis](./COMPETITOR_ANALYSIS.md) · [49-Release Iteration Log](./ITERATION_LOG.md)
 
 ![Kyne vs Legacy & Browser Stacks — Apple M5 Same-Machine Benchmarks](./docs/assets/ab_benchmark_charts.png)
 
@@ -81,11 +85,11 @@ All six 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval` (
 
 ---
 
-## Core Capabilities (`v4.0`)
+## Core Capabilities (`v4.1`)
 
 | Subsystem | Implementation Highlights |
 |---|---|
-| **Two Extreme Tiers** | `kyne-lite` (`1.08 MiB`, pure CPU zero-GPU w/ L1-cached exact sRGB LUTs — `51.6 fps`) & `kyne` (`2.46 MiB`, unified `wgpu 30` Metal / Vulkan / DX12 compute shaders — `220.6 fps` end-to-end / `233.8 fps` pure GPU) |
+| **Two Extreme Tiers** | `kyne-lite` (`1.09 MiB`, pure CPU zero-GPU w/ L1-cached exact sRGB LUTs — `51.6 fps`) & `kyne` (`2.48 MiB`, unified `wgpu 30` Metal / Vulkan / DX12 compute shaders w/ Lavapipe/WARP fallback — `220.6 fps` end-to-end / `233.8 fps` pure GPU) |
 | **Native Video & Audio Ingest** | Zero-FFmpeg hardware H.264/HEVC/ProRes video decoding (`video` directive via Apple `AVFoundation` `AVAssetReader` — `110.8 fps` dual 1080p60 stream!) + native MP3/M4A/AAC/FLAC/MP4 soundtrack decoding (`ExtAudioFile`) + spectral-flux beat/BPM detection (`kyne inspect --beats`) |
 | **GPU Compositing & 2.5D/Matte** | Linear-light HDR `f32` compositing, tight AABB workgroup scissoring, triple-buffered async NV12 readback, zero-VRAM **After Effects Alpha Track Mattes (`mask=ID`, `invert_mask=true`)**, **True 2.5D Perspective Homography (`rx`/`ry`/`persp`) + VisionOS specular glare**, quarter-res frosted glass & 2.4× anamorphic bloom, 4-pt `mesh` aurora & `dots`/`lines`/`perspective` `grid`, ACES/AgX |
 | **Layout, Typography & Vector** | **Zero-Math Flexbox Auto-Layout (`row`/`col` with `gap`, `pad`, `align`, nested bottom-up resolution)**; analytical Spring & Cubic Bézier; Kinetic Typography (`stagger=char\|word\|mask`, glowing `karaoke`); AE SVG Trim Paths (`trim_start`/`trim_end` + `tip_glow=true`) + `poly`/`star`; optical CJK+Latin typography |
@@ -96,17 +100,35 @@ All six 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval` (
 
 ## Quick Start
 
-### 1. Build Both Tiers (`release-lite`)
+### 1. Install Prebuilt Binaries (macOS · Linux · Windows)
+
+Download prebuilt `kyne` (GPU) or `kyne-lite` (ultra-light CPU) archives plus `SHA256SUMS.txt` from [GitHub Releases](https://github.com/bary-lab/kyne/releases/latest):
 
 ```bash
-# Ultra-light zero-GPU CPU tier (1.01 MiB)
+# macOS (Apple Silicon arm64) — GPU tier (`kyne`) or CPU tier (`kyne-lite`)
+curl -fL https://github.com/bary-lab/kyne/releases/download/v4.1.0/kyne-v4.1.0-macos-arm64.tar.gz | tar -xz
+./kyne-v4.1.0-macos-arm64/kyne --version
+
+# Linux (x86_64) — GPU tier (Vulkan/Lavapipe) or zero-GPU `kyne-lite`
+curl -fL https://github.com/bary-lab/kyne/releases/download/v4.1.0/kyne-v4.1.0-linux-x86_64.tar.gz | tar -xz
+./kyne-v4.1.0-linux-x86_64/kyne --version
+
+# Windows (x86_64 PowerShell)
+# Invoke-WebRequest https://github.com/bary-lab/kyne/releases/download/v4.1.0/kyne-v4.1.0-windows-x86_64.zip -OutFile kyne.zip
+# Expand-Archive kyne.zip -DestinationPath .
+```
+
+### 2. Or Build Both Tiers from Source (`release-lite`)
+
+```bash
+# Ultra-light zero-GPU CPU tier (1.09 MiB)
 cargo build --profile release-lite -p kyne-cli --no-default-features --bin kyne-lite
 
-# Full wgpu (Metal / Vulkan / DX12) GPU tier (2.41 MiB)
+# Full wgpu (Metal / Vulkan / DX12) GPU tier (2.48 MiB)
 cargo build --profile release-lite -p kyne-cli --bin kyne
 ```
 
-### 2. Evaluate, Preview, Render (H.264 / HEVC / GIF / Reframe), Diff & Benchmark
+### 3. Evaluate, Preview, Render (H.264 / HEVC / GIF / Reframe), Diff & Benchmark
 
 ```bash
 # Deterministic 6-axis QC (including WCAG 2.1 contrast) + automatic repair
@@ -181,7 +203,7 @@ crates/
 ├── kyne-cpu      # Linear HDR CPU compositor, mesh/grid/karaoke/audio_viz, quarter-res glass/bloom, charts, WCAG eval --autofix
 ├── kyne-gpu      # Optional wgpu 30 compute compositor (Metal/Vulkan/DX12), tight scissor, triple-buffered NV12 pack
 ├── kyne-encode   # Pure-Rust FastStart ISO-BMFF MP4 (H.264/HEVC) + pure-Rust GIF89a + Apple VT/AT FFI + FFmpeg fallback
-└── kyne-cli      # Dual binaries (`kyne` & `kyne-lite`), Slim 5-tool MCP server, `bench`, RGB-SSIM `diff`, 11-test chaos suite
+└── kyne-cli      # Dual binaries (`kyne` & `kyne-lite`), Slim 5-tool MCP server, `bench`, RGB-SSIM `diff`, 21-test chaos suite
 ```
 
 ## Verification & Quality Gates
@@ -196,14 +218,15 @@ crates/
 # Inspect any MP4/MP3/M4A file & detect musical beat timestamps + BPM
 ./target/release-lite/kyne inspect examples/out/showcase_04_vertical_short.mp4 --beats
 
-# Full workspace unit + 18 adversarial chaos/feature/studio/ProRes/video/MCP/parity tests (47/47)
+# Full workspace unit + 21 cross-platform chaos/feature/studio/ProRes/video/MCP/parity tests (55/55)
 RUSTFLAGS="-D warnings" cargo test --workspace
 
-# Zero-GPU `kyne-lite` tier tests (19/19)
+# Zero-GPU `kyne-lite` tier tests (22/22)
 RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features
 
-# Zero-warning strict Clippy across all targets
+# Zero-warning strict Clippy across all targets (GPU & Lite)
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p kyne-cli --no-default-features --all-targets -- -D warnings
 ```
 
 ## License

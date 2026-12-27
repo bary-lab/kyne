@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-test-build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Vulkan & DejaVu font dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libvulkan-dev \
+            mesa-vulkan-drivers \
+            fonts-dejavu-core
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy (workspace default GPU)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Clippy (kyne-lite CPU-only)
+        run: cargo clippy -p kyne-cli --no-default-features --all-targets -- -D warnings
+
+      - name: Test (kyne-lite CPU-only)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test -p kyne-cli --no-default-features
+
+      - name: Test (workspace default GPU + CPU fallback)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo test --workspace
+
+      - name: Build release-lite binaries (kyne-lite & kyne)
+        run: |
+          cargo build --profile release-lite -p kyne-cli --no-default-features --bin kyne-lite
+          cargo build --profile release-lite -p kyne-cli --bin kyne
+
+      - name: Smoke test & report binary sizes (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          ./target/release-lite/kyne-lite --version
+          ./target/release-lite/kyne --version
+          ./target/release-lite/kyne-lite spec > /dev/null
+          ./target/release-lite/kyne spec > /dev/null
+          ls -lh target/release-lite/kyne-lite target/release-lite/kyne
+
+      - name: Smoke test & report binary sizes (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\target\release-lite\kyne-lite.exe --version
+          .\target\release-lite\kyne.exe --version
+          .\target\release-lite\kyne-lite.exe spec | Out-Null
+          .\target\release-lite\kyne.exe spec | Out-Null
+          Get-Item target\release-lite\kyne-lite.exe, target\release-lite\kyne.exe | Select-Object Name, Length

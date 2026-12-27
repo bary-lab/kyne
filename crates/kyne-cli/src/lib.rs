@@ -761,7 +761,7 @@ fn cmd_preview(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, target_pointer_width = "64"))]
 fn peak_rss_mb() -> f64 {
     #[repr(C)]
     struct Timeval {
@@ -793,7 +793,7 @@ fn peak_rss_mb() -> f64 {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(all(unix, target_pointer_width = "64")))]
 fn peak_rss_mb() -> f64 {
     0.0
 }

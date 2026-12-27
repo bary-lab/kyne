@@ -944,11 +944,9 @@ fn load_audio_extaudiofile_macos(path: &Path, target_sr: u32) -> Result<AudioBuf
 #[cfg(not(target_os = "macos"))]
 fn load_audio_ffmpeg_fallback(path: &Path, target_sr: u32) -> Result<AudioBuffer, String> {
     let out = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
         .args([
-            "-v",
-            "error",
-            "-i",
-            path.to_str().unwrap_or(""),
             "-f",
             "f32le",
             "-ac",
