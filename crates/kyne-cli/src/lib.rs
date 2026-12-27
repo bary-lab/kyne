@@ -8,7 +8,8 @@ use kyne_cpu::{
     render_frames_parallel, render_frames_rgba8_parallel,
 };
 use kyne_encode::{
-    EncoderBackend, Mp4StreamEncoder, VideoCodec, available_encoders, write_animated_gif,
+    EncoderBackend, Mp4StreamEncoder, VideoCodec, available_encoders, write_animated_apng,
+    write_animated_gif,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -31,6 +32,7 @@ pub fn run_cli(args: &[String], bin_name: &str) -> Result<(), String> {
         "mcp" => mcp::run_mcp_stdio(bin_name),
         "eval" => cmd_eval(&args[1..]),
         "inspect" => cmd_inspect(&args[1..]),
+        "analyze" => cmd_analyze(&args[1..]),
         "bench" => cmd_bench(&args[1..], bin_name),
         "diff" => cmd_diff(&args[1..]),
         "studio" => cmd_studio(&args[1..]),
@@ -45,9 +47,10 @@ fn print_help(bin_name: &str) {
         "{bin_name} {} — AI-Native Headless GPU Programmatic Video & Motion Graphics Engine
 
 USAGE:
-  {bin_name} render <script.kyne> -o <out.mp4|out.mov|out.gif|out.png|out.wav|dir/f_%04d.png> [--frame N] [--aspect 9:16|1:1|4:5|16:9] [--w W --h H] [--fps F] [--codec h264|hevc|prores] [--gif-fps 20] [--gif-w 640] [--cpu] [--encoder auto|native|ffmpeg]
+  {bin_name} render <script.kyne> -o <out.mp4|out.mov|out.apng|out.gif|out.png|out.wav|dir/f_%04d.png> [--format apng|gif|mp4|mov] [--frame N] [--aspect 9:16|1:1|4:5|16:9] [--w W --h H] [--fps F] [--codec h264|hevc|prores] [--gif-fps 20] [--gif-w 640] [--cpu] [--encoder auto|native|ffmpeg]
   {bin_name} preview <script.kyne> -o <sheet.png> [--aspect 9:16|1:1|4:5|16:9] [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
   {bin_name} eval <script.kyne> [--autofix] [--write <fixed.json>]
+  {bin_name} analyze <audio.wav|mp3|m4a|mp4|script.kyne> [--json] [--min-gap 0.22]
   {bin_name} diff <a.png|a.kyne> <b.png|b.kyne> [--frame N] [-o diff.png]
   {bin_name} studio <script.kyne> [--port 4173] [--cpu] Start zero-Chromium live hot-reload timeline UI
   {bin_name} bench <script.kyne> [--frames N] [--cpu] [--json]
@@ -234,6 +237,100 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn cmd_analyze(args: &[String]) -> Result<(), String> {
+    let input = args
+        .first()
+        .ok_or("analyze requires <audio.wav|mp3|m4a|mp4|script.kyne>")?;
+    let mut json_out = false;
+    let mut min_gap = 0.22f32;
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => json_out = true,
+            "--min-gap" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    min_gap = v.parse::<f32>().unwrap_or(0.22).clamp(0.10, 2.0);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    let ext = Path::new(input)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let audio = if ext == "kyne" || ext == "json" {
+        let scene = load_scene_arg(input)?;
+        mix_scene_audio(&scene)
+    } else {
+        kyne_audio::AudioBuffer::load_audio(input, kyne_audio::DEFAULT_SAMPLE_RATE)?
+    };
+
+    let metrics = audio.analyze();
+    let analysis = audio.analyze_beats(min_gap);
+    let peak_bass = analysis
+        .bass_curve
+        .iter()
+        .copied()
+        .fold(0.0f32, f32::max);
+    let peak_energy = analysis
+        .energy_curve
+        .iter()
+        .copied()
+        .fold(0.0f32, f32::max);
+
+    if json_out {
+        let payload = serde_json::json!({
+            "input": input,
+            "sample_rate": audio.sample_rate,
+            "duration_sec": (metrics.duration_sec * 1000.0).round() / 1000.0,
+            "rms_dbfs": (metrics.rms_dbfs * 10.0).round() / 10.0,
+            "peak_dbfs": (metrics.peak_dbfs * 10.0).round() / 10.0,
+            "is_silent": metrics.is_silent,
+            "bpm": analysis.bpm,
+            "beat_count": analysis.beats_sec.len(),
+            "beats_sec": analysis.beats_sec,
+            "peak_bass": (peak_bass * 1000.0).round() / 1000.0,
+            "peak_energy": (peak_energy * 1000.0).round() / 1000.0,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&payload).unwrap_or_default()
+        );
+    } else {
+        let bpm_str = analysis
+            .bpm
+            .map_or_else(|| "n/a".into(), |b| format!("{b:.1} BPM"));
+        println!(
+            "{input} | {:.2}s @ {}Hz | {} | {} beats | RMS {:.1} dBFS | Peak {:.1} dBFS",
+            metrics.duration_sec,
+            audio.sample_rate,
+            bpm_str,
+            analysis.beats_sec.len(),
+            metrics.rms_dbfs,
+            metrics.peak_dbfs
+        );
+        if !analysis.beats_sec.is_empty() {
+            let preview: Vec<String> = analysis
+                .beats_sec
+                .iter()
+                .take(16)
+                .map(|t| format!("{t:.2}s"))
+                .collect();
+            println!(
+                "beats: {}{}",
+                preview.join(", "),
+                if analysis.beats_sec.len() > 16 { " ..." } else { "" }
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn render_scene_to_path(
     scene: &Scene,
     out: &Path,
@@ -264,14 +361,42 @@ pub fn render_scene_to_path_ex(
     gif_fps: u32,
     gif_w: u32,
 ) -> Result<(), String> {
+    render_scene_to_path_with_format(
+        scene,
+        out,
+        frame_idx,
+        force_cpu,
+        encoder_backend,
+        codec,
+        gif_fps,
+        gif_w,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_scene_to_path_with_format(
+    scene: &Scene,
+    out: &Path,
+    frame_idx: u32,
+    force_cpu: bool,
+    encoder_backend: EncoderBackend,
+    codec: VideoCodec,
+    gif_fps: u32,
+    gif_w: u32,
+    format_override: Option<&str>,
+) -> Result<(), String> {
     let _ = force_cpu;
     let t0 = Instant::now();
     let out_str = out.to_string_lossy();
-    let ext = out
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("mp4")
-        .to_ascii_lowercase();
+    let ext = format_override
+        .map(|f| f.trim_start_matches('.').to_ascii_lowercase())
+        .unwrap_or_else(|| {
+            out.extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("mp4")
+                .to_ascii_lowercase()
+        });
 
     // PNG Frame Sequence export (`-o dir/frame_%04d.png`)
     if ext == "png" && out_str.contains('%') {
@@ -316,6 +441,40 @@ pub fn render_scene_to_path_ex(
             total,
             scene.canvas.width,
             scene.canvas.height,
+            out.display(),
+            t0.elapsed().as_secs_f64()
+        );
+        return Ok(());
+    }
+
+    // Pure-Rust 24-bit RGB + 8-bit Alpha Animated PNG (APNG) export (`-o out.apng` or `--format apng`)
+    if ext == "apng" {
+        let total = scene.total_frames().max(1);
+        let w = scene.canvas.width;
+        let h = scene.canvas.height;
+        let fps = scene.canvas.fps;
+        let mut apng_frames: Vec<Vec<u8>> = Vec::with_capacity(total as usize);
+
+        #[cfg(feature = "gpu")]
+        if !force_cpu
+            && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(w, h)
+        {
+            gpu.render_frames_streaming(scene, total, |rgba| {
+                apng_frames.push(rgba);
+                Ok(())
+            })?;
+        }
+        if apng_frames.is_empty() {
+            let indices: Vec<u32> = (0..total).collect();
+            apng_frames = render_frames_rgba8_parallel(scene, &indices);
+        }
+        write_animated_apng(out, w, h, fps, &apng_frames)?;
+        eprintln!(
+            "encoded {} APNG 32-bit RGBA frames ({}x{} @{}fps) -> {} in {:.2}s",
+            apng_frames.len(),
+            w,
+            h,
+            fps,
             out.display(),
             t0.elapsed().as_secs_f64()
         );
@@ -569,6 +728,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
     let mut gif_fps = 20u32;
     let mut gif_w = 640u32;
     let mut force_cpu = false;
+    let mut format_override: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -635,6 +795,12 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
                     gif_w = v.parse().unwrap_or(640);
                 }
             }
+            "--format" | "-f" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    format_override = Some(v.clone());
+                }
+            }
             "--encoder" => {
                 i += 1;
                 if let Some(v) = args.get(i) {
@@ -650,7 +816,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         i += 1;
     }
 
-    render_scene_to_path_ex(
+    render_scene_to_path_with_format(
         &scene,
         &out,
         frame_idx,
@@ -659,6 +825,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         codec,
         gif_fps,
         gif_w,
+        format_override.as_deref(),
     )
 }
 

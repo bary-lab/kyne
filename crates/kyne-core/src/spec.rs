@@ -19,7 +19,7 @@ STROKE: `#HEX:WIDTH`.
 - `circle ID r=RADIUS fill=FILL [stroke=STROKE] [arc_start=-90] [arc=360]`
 - `line ID x=X1 y=Y1 x2=X2 y2=Y2 stroke=STROKE`
 - `text ID "UTF-8/CJK" size=PX [weight=100..900] [fill=FILL] [align=left|center|right] [tracking=PX] [lh=1.25] [max_w=PX] [mono=true] [tabular=true] [reveal=0..1] [stagger=char|word|mask] [karaoke=0..1] [highlight=FILL] [glow=R:#HEX]`
-- `svg ID path="M..."|src="<svg>..." w=PX h=PX [fill=FILL] [stroke=STROKE] [trim=S..E] [tip_glow=true]`
+- `svg ID path="M..."|src="<svg>..." w=PX h=PX [fill=FILL] [stroke=STROKE] [trim=S..E] [tip_glow=true] [morph_to="M..."] [morph=0..1]`
 - `poly ID sides=6 r=PX [inner_r=PX] [fill=FILL] [stroke=STROKE] [trim=S..E] [tip_glow=true]`
 - `image ID src="file.png" w=PX h=PX [r=0] [fit=cover|contain|stretch]`
 - `seq ID dir="bary_frames" [fps=30] [loop=true] [speed=1] w=PX h=PX [r=0] [fit=cover|contain]`
@@ -33,7 +33,8 @@ STROKE: `#HEX:WIDTH`.
 
 ## Animation, Transitions & Audio
 - `anim ID.PROP FROM -> TO t=S..E [ease=linear|in_quad|out_quad|out_cubic|in_out_cubic|out_expo|out_back|in_out_sine|bezier(x1,y1,x2,y2)|spring(stiff,damp,mass)]`
-  Props: `x,y,scale,sx,sy,rot,rx,ry,opacity,blur,reveal,karaoke,trim_start,trim_end,arc,zoom,shake,exp,bloom`.
+  Props: `x,y,scale,sx,sy,rot,rx,ry,opacity,blur,reveal,karaoke,trim_start,trim_end,morph,arc,zoom,shake,exp,bloom`.
+- `react ID PROP beat|bass|energy [min=A] [max=B] [smoothing=0.16] [t=S..E]` (also `@beat|@bass|@energy`)
 - `trans ID type=dissolve|wipe_left|wipe_right|wipe_up|slide_left|zoom_blur|radial|glitch t=S..E [layer=ID]`
 - `audio ID [src="f.wav"|synth=sub_hit|whoosh|chime|click|pad|pulse|riser|arp] [t=0] [dur=SEC] [freq=220] [vol=-6db] [pan=0] [fade=IN:OUT] [lowpass=HZ] [highpass=HZ]`
 - `subtitles "f.srt|.vtt|.json" [x=PX] [y=PX] [size=PX] [style=pill|karaoke|cinema|boxed] [accent=#HEX] [max_words=4] [font=PATH] [safe_margin=PX]`

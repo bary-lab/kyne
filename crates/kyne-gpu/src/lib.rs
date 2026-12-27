@@ -1,11 +1,11 @@
 use bytemuck::{Pod, Zeroable};
 use kyne_core::{
     Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, GradeConfig, GridStyle, LayerKind, Scene,
-    Shadow, ToneMap, TransitionKind, evaluate_scene,
+    Shadow, ToneMap, TransitionKind,
 };
 use kyne_cpu::{
     FrameBuffer, RawImageRgba8, compositor::render_layer_tight_rgba8_with_audio,
-    list_sequence_frames, load_cached_image_rgba8, load_video_frame_rgba8,
+    evaluate_scene_reactive, list_sequence_frames, load_cached_image_rgba8, load_video_frame_rgba8,
 };
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -501,7 +501,7 @@ impl GpuRenderer {
         let mut overlay_chunks: Vec<OverlayChunk> = Vec::with_capacity(16);
         let mut overlay_total_bytes: usize = 0;
 
-        let eval_center = evaluate_scene(scene, base_t);
+        let eval_center = evaluate_scene_reactive(scene, base_t);
         if samples == 1 {
             self.record_subframe(
                 scene,
@@ -750,7 +750,7 @@ impl GpuRenderer {
         overlay_chunks: &mut Vec<OverlayChunk>,
         overlay_total_bytes: &mut usize,
     ) {
-        let eval = evaluate_scene(scene, t);
+        let eval = evaluate_scene_reactive(scene, t);
 
         // Background pass
         let mut bg_u = self.base_uniform(0);
@@ -1495,6 +1495,8 @@ fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
             trim_start,
             trim_end,
             tip_glow,
+            morph_to,
+            morph,
             ..
         } => {
             2u8.hash(&mut h);
@@ -1504,6 +1506,8 @@ fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
             trim_start.to_bits().hash(&mut h);
             trim_end.to_bits().hash(&mut h);
             tip_glow.hash(&mut h);
+            morph_to.hash(&mut h);
+            morph.to_bits().hash(&mut h);
             Some(h.finish())
         }
         LayerKind::Image { src, w, h: hh, .. } => {

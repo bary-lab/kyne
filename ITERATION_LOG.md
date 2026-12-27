@@ -767,3 +767,26 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace --quiet`: **63/63 passed** (`+8` new tests: 5 subtitle parser/synthesizer unit tests in `kyne-core` + 3 cross-platform CPU+GPU integration tests in `chaos_suite.rs` covering `.srt`/`.vtt`/Whisper JSON active-pill tracking, `shutter=180` motion blur energy + `fb_accum` isolation, and Showcase 07).
   - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features --quiet`: **25/25 passed** (`+3`).
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.11 MiB` (`1,161,024 B`)** (`<= 1.5 MB` cap), **`kyne` = `2.51 MiB` (`2,629,552 B`)** (`<= 5.0 MB` cap).
+
+---
+
+## `v4.3.0` — True SVG Vector Path Morphing, Automatic Audio `@beat` Sync, Pure-Rust 24-Bit+Alpha APNG & Flagship Showcase 08
+- **Changes**:
+  - **True Cubic-Bézier SVG Vector Path Morphing**:
+    - Implemented `morph_paths` and `morph_svg_documents` in `crates/kyne-vector/src/svg.rs` with full SVG command → cubic Bézier degree elevation (`L`/`Q`/`C`/`A`/`Z`), subpath-count centroid alignment, uniform longest-segment De Casteljau subdivision, and optimal closed-loop winding/rotation alignment (preventing morph twist across arbitrary shapes).
+    - Added `morph_to` and animatable `morph` (`0..1`) fields to `LayerKind::Svg` across `kyne-core`, `kyne-cpu` (`draw_svg_layer`), and `kyne-gpu` (`overlay_cache_key`), plus enhanced `anim` DSL parsing to support both `anim id.prop 0 -> 1 t=s..e` and `anim id prop 0 -> 1 s..e`.
+  - **Automatic Audio Beat/Onset Detector & Zero-Keyframe `react` Expressions**:
+    - Implemented `BeatAnalysis`, `AudioBuffer::analyze_beats`, smooth decaying `beat_energy(t)` / `bass_energy(t)` / `rms_energy(t)` envelopes, and cached `analyze_scene_beats_cached` in `crates/kyne-audio/src/lib.rs`.
+    - Added `kyne analyze <audio.wav|mp3|m4a|mp4|script.kyne> [--json]` CLI subcommand in `crates/kyne-cli/src/lib.rs`.
+    - Added `AudioReactSource` (`Beat`, `Bass`, `Energy`), `AudioReactTrack`, `react <id> <prop> [@]beat|bass|energy [min=...] [max=...] [smoothing=...]` DSL directive, and `evaluate_scene_with_audio` / `evaluate_scene_reactive` across CPU & GPU renderers (zero overhead when `scene.reactions` is empty).
+  - **Pure-Rust Zero-FFmpeg 24-Bit RGB + 8-Bit Alpha APNG Encoder**:
+    - Created `crates/kyne-encode/src/apng.rs` (`write_animated_apng`, zero new external crates, reusing workspace `png 0.18` APNG `acTL`/`fcTL`/`IDAT`/`fdAT` support with `DisposeOp::Background` & `BlendOp::Source`), wired into `kyne render --format apng` and `.apng` output paths on all 3 OSes.
+  - **CI Hygiene & Flagship Showcase 08**:
+    - Removed `tags: ["v*"]` from `.github/workflows/ci.yml` `on.push` so tag pushes no longer trigger duplicate CI runs alongside `release.yml`.
+    - Authored [`examples/08_svg_morph_beat_sync.kyne`](./examples/08_svg_morph_beat_sync.kyne) (3-stage SVG vector morphing + automatic `@beat`/`@bass`/`@energy` camera/bloom/scale/morph sync + Flexbox HUD + live FFT) and rendered [`docs/assets/showcase_08_final.png`](./docs/assets/showcase_08_final.png) (`kyne eval`: **0 issues**, visually audited via `read_file`).
+  - **Version & Docs**: bumped workspace `4.2.0` → **`4.3.0`**, updated [`README.md`](./README.md) and [`README_ZH.md`](./README_ZH.md).
+- **Verification**:
+  - `cargo clippy --workspace --all-targets -- -D warnings` & `cargo clippy -p kyne-cli --no-default-features --all-targets -- -D warnings`: **0 warnings**.
+  - `RUSTFLAGS="-D warnings" cargo test --workspace --quiet`: **70/70 passed** (`+7` new tests: De Casteljau SVG morphing unit + CPU/GPU integration, beat envelope unit + `kyne analyze` & `react` CPU/GPU integration, 24-bit+Alpha APNG unit + CLI round-trip, and Showcase 08 CPU/GPU E2E).
+  - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features --quiet`: **29/29 passed** (`+4`).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.14 MiB` (`1,194,288 B`)** (`<= 1.20 MiB` budget), **`kyne` = `2.52 MiB` (`2,646,368 B`)** (`<= 2.65 MiB` budget).

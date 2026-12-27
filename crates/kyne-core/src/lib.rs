@@ -12,13 +12,13 @@ pub use color::{
 pub use dsl::{ParseError, parse_scene, parse_scene_from_path, serialize_scene};
 pub use motion::{
     Affine2D, EvaluatedFrame, EvaluatedLayer, eval_cubic_bezier, eval_easing,
-    eval_spring_analytical, evaluate_scene,
+    eval_spring_analytical, evaluate_scene, evaluate_scene_with_audio,
 };
 pub use scene::{
-    AnimTrack, AudioSynthKind, AudioTrack, AudioVizStyle, CameraConfig, CanvasConfig, ChartKind,
-    ChartSeries, Easing, EnterExit, FitMode, GradeConfig, GridStyle, Layer, LayerKind,
-    ParticlesConfig, Scene, Shadow, StackAlign, StackDir, Stroke, TextAlign, TextStagger, ToneMap,
-    Transform2D, Transition, TransitionKind,
+    AnimTrack, AudioReactSource, AudioReactTrack, AudioSynthKind, AudioTrack, AudioVizStyle,
+    CameraConfig, CanvasConfig, ChartKind, ChartSeries, Easing, EnterExit, FitMode, GradeConfig,
+    GridStyle, Layer, LayerKind, ParticlesConfig, Scene, Shadow, StackAlign, StackDir, Stroke,
+    TextAlign, TextStagger, ToneMap, Transform2D, Transition, TransitionKind,
 };
 pub use spec::KYNE_SPEC;
 pub use subtitles::{

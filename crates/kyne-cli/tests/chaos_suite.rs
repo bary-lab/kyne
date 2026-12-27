@@ -1403,3 +1403,233 @@ fn chaos_showcase_07_ai_shorts_srt_captions_cpu_and_gpu() {
         assert!(gpu_lit > 10_000, "Showcase 07 GPU render unexpectedly dark: {gpu_lit}");
     }
 }
+
+#[test]
+fn chaos_svg_path_morphing_cpu_and_gpu() {
+    let scene = parse_scene(
+        r#"
+        canvas 320x180 @30 dur=1.0 bg=#040712
+        svg shape x=160 y=90 w=140 h=140 src="<svg viewBox='0 0 100 100'><path d='M50 8 L88 29 L88 71 L50 92 L12 71 L12 29 Z'/></svg>" morph_to="<svg viewBox='0 0 100 100'><path d='M50 6 C54 34 66 46 94 50 C66 54 54 66 50 94 C46 66 34 54 6 50 C34 46 46 34 50 6 Z'/></svg>" fill=#38BDF8 stroke=#FFFFFF:2.5
+        anim shape morph 0 -> 1 0.0..1.0 ease=linear
+        "#,
+    )
+    .expect("SVG morph scene parses");
+
+    fn frame_diff_pixels(a: &[u8], b: &[u8]) -> usize {
+        a.as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0.iter())
+            .filter(|(pa, pb)| {
+                (pa[0] as i32 - pb[0] as i32).abs()
+                    + (pa[1] as i32 - pb[1] as i32).abs()
+                    + (pa[2] as i32 - pb[2] as i32).abs()
+                    > 30
+            })
+            .count()
+    }
+
+    let c0 = render_frame(&scene, 0).to_rgba8_bytes();
+    let c15 = render_frame(&scene, 15).to_rgba8_bytes();
+    let c29 = render_frame(&scene, 29).to_rgba8_bytes();
+    assert!(
+        frame_diff_pixels(&c0, &c15) > 500,
+        "CPU SVG morph 0.0 -> 0.5 must visibly deform shape"
+    );
+    assert!(
+        frame_diff_pixels(&c15, &c29) > 500,
+        "CPU SVG morph 0.5 -> 1.0 must visibly deform shape"
+    );
+
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(320, 180) {
+        let g0 = gpu.render_frame_rgba8(&scene, 0).expect("GPU morph 0");
+        let g15 = gpu.render_frame_rgba8(&scene, 15).expect("GPU morph 0.5");
+        let g29 = gpu.render_frame_rgba8(&scene, 29).expect("GPU morph 1.0");
+        assert!(frame_diff_pixels(&g0, &g15) > 500, "GPU SVG morph 0->0.5");
+        assert!(frame_diff_pixels(&g15, &g29) > 500, "GPU SVG morph 0.5->1");
+        assert!(
+            frame_diff_pixels(&c15, &g15) < 400,
+            "CPU vs GPU SVG morph parity diverged"
+        );
+    }
+}
+
+#[test]
+fn chaos_audio_analyze_cli_and_beat_reactive_expressions() {
+    let bin = env!("CARGO_BIN_EXE_kyne-lite");
+    let dir = std::env::temp_dir().join("kyne_chaos_beat_v43");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. Export rhythmic 120 BPM WAV and verify `kyne-lite analyze <wav> --json`
+    let script_path = dir.join("beats.kyne");
+    let wav_path = dir.join("beats.wav");
+    let script = r#"
+        canvas 320x180 @30 dur=2.5 bg=#050816
+        rect pulse_box x=160 y=90 w=70 h=70 r=12 fill=#38BDF8
+        react pulse_box scale @beat min=0.70 max=1.55 smoothing=0.10
+        react cam zoom @bass min=1.00 max=1.06 smoothing=0.10
+        react grade bloom @energy min=0.10 max=0.40 smoothing=0.10
+        audio k1 synth=sub_hit freq=60 t=0.50 vol=-2db
+        audio k2 synth=sub_hit freq=60 t=1.00 vol=-2db
+        audio k3 synth=sub_hit freq=60 t=1.50 vol=-2db
+        audio k4 synth=sub_hit freq=60 t=2.00 vol=-2db
+    "#;
+    std::fs::write(&script_path, script).unwrap();
+
+    let st_wav = Command::new(bin)
+        .args(["render", script_path.to_str().unwrap(), "-o", wav_path.to_str().unwrap()])
+        .status()
+        .expect("render beats.wav");
+    assert!(st_wav.success(), "render wav failed");
+
+    let out_an = Command::new(bin)
+        .args(["analyze", wav_path.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run kyne-lite analyze");
+    assert!(out_an.status.success(), "analyze wav failed");
+    let report: serde_json::Value =
+        serde_json::from_slice(&out_an.stdout).expect("valid analyze JSON");
+    assert!(
+        report["beat_count"].as_u64().unwrap_or(0) >= 3,
+        "expected >= 3 beats detected: {report}"
+    );
+    let bpm = report["bpm"].as_f64().expect("BPM detected");
+    assert!((bpm - 120.0).abs() <= 8.0, "expected ~120 BPM, got {bpm}");
+
+    // 2. Verify `react` physically pulses `pulse_box` larger on the beat than off-beat (zero `anim` tracks!)
+    let scene = parse_scene(script).expect("beat-reactive scene parses");
+    assert_eq!(scene.animations.len(), 0);
+    assert_eq!(scene.reactions.len(), 3);
+    let beats = kyne_audio::analyze_scene_beats_cached(&scene);
+    let first_bt = beats.beats_sec[0];
+    let on_frame = (first_bt * 30.0).round() as u32;
+    let off_frame = ((first_bt + 0.34) * 30.0).round() as u32;
+
+    let count_cyan = |rgba: &[u8]| -> usize {
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[2] > 160 && px[1] > 110)
+            .count()
+    };
+    let cpu_on = count_cyan(&render_frame(&scene, on_frame).to_rgba8_bytes());
+    let cpu_off = count_cyan(&render_frame(&scene, off_frame).to_rgba8_bytes());
+    assert!(
+        cpu_on > cpu_off + 1000,
+        "CPU beat-reactive box should expand on beat: on={cpu_on}, off={cpu_off}"
+    );
+
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(320, 180) {
+        let gpu_on = count_cyan(&gpu.render_frame_rgba8(&scene, on_frame).expect("GPU on beat"));
+        let gpu_off = count_cyan(&gpu.render_frame_rgba8(&scene, off_frame).expect("GPU off beat"));
+        assert!(
+            gpu_on > gpu_off + 1000,
+            "GPU beat-reactive box should expand on beat: on={gpu_on}, off={gpu_off}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chaos_pure_rust_apng_transparent_export_roundtrip() {
+    let bin = env!("CARGO_BIN_EXE_kyne-lite");
+    let dir = std::env::temp_dir().join("kyne_chaos_apng_v43");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let script = dir.join("alpha_apng.kyne");
+    std::fs::write(
+        &script,
+        r#"
+        canvas 160x96 @12 dur=0.5 bg=transparent
+        rect mover x=40 y=48 w=48 h=40 r=10 fill=linear(45,#38BDF8,#F472B6)
+        anim mover x 40 -> 120 0.0..0.5 ease=linear
+        "#,
+    )
+    .unwrap();
+
+    // Test both explicit `--format apng` and `.apng` extension
+    let out_apng = dir.join("anim.apng");
+    let st = Command::new(bin)
+        .args([
+            "render",
+            script.to_str().unwrap(),
+            "--format",
+            "apng",
+            "--cpu",
+            "-o",
+            out_apng.to_str().unwrap(),
+        ])
+        .status()
+        .expect("run kyne-lite apng render");
+    assert!(st.success(), "APNG render failed");
+
+    let bytes = std::fs::read(&out_apng).expect("read APNG");
+    assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
+    let actl_pos = bytes
+        .windows(4)
+        .position(|w| w == b"acTL")
+        .expect("APNG missing acTL chunk");
+    let num_frames = u32::from_be_bytes([
+        bytes[actl_pos + 4],
+        bytes[actl_pos + 5],
+        bytes[actl_pos + 6],
+        bytes[actl_pos + 7],
+    ]);
+    assert_eq!(num_frames, 6, "expected 6 APNG frames for 0.5s @ 12fps");
+    assert!(bytes.windows(4).any(|w| w == b"fcTL"), "missing fcTL");
+    assert!(bytes.windows(4).any(|w| w == b"fdAT"), "missing fdAT");
+
+    // Frame 0 decodes cleanly as standard PNG with transparent corner & opaque mover!
+    let fb0 = FrameBuffer::load_png(&out_apng)
+        .expect("load APNG default frame 0")
+        .to_rgba8_bytes();
+    assert_eq!(fb0[(4 * 160 + 4) * 4 + 3], 0, "APNG corner must remain alpha=0");
+    assert_eq!(fb0[(48 * 160 + 40) * 4 + 3], 255, "APNG foreground must remain alpha=255");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chaos_showcase_08_svg_morph_beat_sync_cpu_and_gpu() {
+    let script_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/08_svg_morph_beat_sync.kyne");
+    let scene = parse_scene_from_path(&script_path).expect("Showcase 08 parses cleanly");
+    assert_eq!(scene.canvas.width, 1920);
+    assert_eq!(scene.canvas.height, 1080);
+    assert!(scene.reactions.len() >= 5, "expected beat-reactive bindings");
+
+    let (report, _) = evaluate_and_autofix(&scene, false);
+    assert!(
+        report.passed,
+        "Showcase 08 failed eval QC: {:?}",
+        report.issues
+    );
+
+    let mut small = scene.clone();
+    small.reframe(320, 180);
+    let cpu_rgba = render_frame(&small, 144).to_rgba8_bytes();
+    let cpu_lit = cpu_rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] > 40 || px[1] > 40 || px[2] > 40)
+        .count();
+    assert!(cpu_lit > 4_000, "Showcase 08 CPU render unexpectedly dark: {cpu_lit}");
+
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(320, 180) {
+        let gpu_rgba = gpu.render_frame_rgba8(&small, 144).expect("Showcase 08 GPU render");
+        let gpu_lit = gpu_rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] > 40 || px[1] > 40 || px[2] > 40)
+            .count();
+        assert!(gpu_lit > 4_000, "Showcase 08 GPU render unexpectedly dark: {gpu_lit}");
+    }
+}

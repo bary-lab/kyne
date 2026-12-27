@@ -1,5 +1,6 @@
 use crate::scene::{
-    AnimTrack, CameraConfig, Easing, EnterExit, GradeConfig, Layer, LayerKind, Scene,
+    AnimTrack, AudioReactSource, AudioReactTrack, CameraConfig, Easing, EnterExit, GradeConfig,
+    Layer, LayerKind, Scene,
 };
 use std::collections::HashMap;
 
@@ -312,9 +313,18 @@ pub struct EvaluatedFrame {
 
 /// Evaluate all animations, enter/exit presets, hierarchical parent transforms, camera, and grade at time `t`.
 pub fn evaluate_scene(scene: &Scene, t: f32) -> EvaluatedFrame {
-    // 1. Evaluate camera tracks
+    evaluate_scene_with_audio(scene, t, |_, _, _| 0.0)
+}
+
+/// Evaluate the scene at time `t` with audio-reactive beat/bass/energy modulation (`react` tracks).
+pub fn evaluate_scene_with_audio<F>(scene: &Scene, t: f32, sample_audio: F) -> EvaluatedFrame
+where
+    F: Fn(AudioReactSource, f32, f32) -> f32,
+{
+    // 1. Evaluate camera tracks + audio reactions
     let mut camera = scene.camera;
     apply_tracks_to_camera(&scene.animations, t, &mut camera);
+    apply_reactions_to_camera(&scene.reactions, t, scene.canvas.duration, &sample_audio, &mut camera);
 
     // Deterministic smooth harmonic micro-shake if camera.shake > 0
     let shake_x = if camera.shake > 0.0 {
@@ -334,16 +344,24 @@ pub fn evaluate_scene(scene: &Scene, t: f32) -> EvaluatedFrame {
         .concat(Affine2D::rotate_deg(-camera.rotation_deg))
         .concat(Affine2D::translate(-cx - camera.x + shake_x, -cy - camera.y + shake_y));
 
-    // 2. Evaluate grade tracks
+    // 2. Evaluate grade tracks + audio reactions
     let mut grade = scene.grade.clone();
     apply_tracks_to_grade(&scene.animations, t, &mut grade);
+    apply_reactions_to_grade(&scene.reactions, t, scene.canvas.duration, &sample_audio, &mut grade);
 
-    // 3. Evaluate per-layer animated properties + enter/exit
+    // 3. Evaluate per-layer animated properties + audio reactions + enter/exit
     let mut eval_layers: Vec<Layer> = scene.layers.clone();
     let mut id_to_idx: HashMap<String, usize> = HashMap::with_capacity(eval_layers.len());
     for (idx, layer) in eval_layers.iter_mut().enumerate() {
         id_to_idx.insert(layer.id.clone(), idx);
         apply_tracks_to_layer(&scene.animations, t, layer);
+        apply_reactions_to_layer(
+            &scene.reactions,
+            t,
+            scene.canvas.duration,
+            &sample_audio,
+            layer,
+        );
         apply_enter_exit(layer, t, scene.canvas.duration);
     }
 
@@ -558,6 +576,7 @@ fn apply_tracks_to_layer(tracks: &[AnimTrack], t: f32, layer: &mut Layer) {
         LayerKind::Svg {
             trim_start,
             trim_end,
+            morph,
             ..
         } => {
             if let Some(v) = eval_property_tracks(tracks, &id, "trim_start", t) {
@@ -566,8 +585,132 @@ fn apply_tracks_to_layer(tracks: &[AnimTrack], t: f32, layer: &mut Layer) {
             if let Some(v) = eval_property_tracks(tracks, &id, "trim_end", t) {
                 *trim_end = v.clamp(0.0, 1.0);
             }
+            if let Some(v) = eval_property_tracks(tracks, &id, "morph", t) {
+                *morph = v.clamp(0.0, 1.0);
+            }
         }
         _ => {}
+    }
+}
+
+fn eval_react_value<F>(
+    r: &AudioReactTrack,
+    t: f32,
+    scene_dur: f32,
+    sample_audio: &F,
+) -> Option<f32>
+where
+    F: Fn(AudioReactSource, f32, f32) -> f32,
+{
+    let end = r.end.unwrap_or(scene_dur);
+    if t < r.start - 1e-5 || t > end + 1e-5 {
+        return None;
+    }
+    let env = sample_audio(r.source, t, r.smoothing).clamp(0.0, 1.0);
+    Some(r.min + (r.max - r.min) * env)
+}
+
+fn apply_reactions_to_camera<F>(
+    reactions: &[AudioReactTrack],
+    t: f32,
+    scene_dur: f32,
+    sample_audio: &F,
+    cam: &mut CameraConfig,
+) where
+    F: Fn(AudioReactSource, f32, f32) -> f32,
+{
+    for r in reactions {
+        if r.target != "cam" && r.target != "camera" {
+            continue;
+        }
+        let Some(v) = eval_react_value(r, t, scene_dur, sample_audio) else {
+            continue;
+        };
+        match r.property.as_str() {
+            "x" => cam.x = v,
+            "y" => cam.y = v,
+            "zoom" => cam.zoom = v.max(0.05),
+            "rot" => cam.rotation_deg = v,
+            "shake" => cam.shake = v.max(0.0),
+            _ => {}
+        }
+    }
+}
+
+fn apply_reactions_to_grade<F>(
+    reactions: &[AudioReactTrack],
+    t: f32,
+    scene_dur: f32,
+    sample_audio: &F,
+    grade: &mut GradeConfig,
+) where
+    F: Fn(AudioReactSource, f32, f32) -> f32,
+{
+    for r in reactions {
+        if r.target != "grade" {
+            continue;
+        }
+        let Some(v) = eval_react_value(r, t, scene_dur, sample_audio) else {
+            continue;
+        };
+        match r.property.as_str() {
+            "exp" => grade.exposure = v.max(0.0),
+            "bloom" => grade.bloom_intensity = v.max(0.0),
+            "sat" => grade.saturation = v.max(0.0),
+            "vig" => grade.vignette = v.clamp(0.0, 1.5),
+            "chroma" => grade.chromatic_aberration = v.max(0.0),
+            _ => {}
+        }
+    }
+}
+
+fn apply_reactions_to_layer<F>(
+    reactions: &[AudioReactTrack],
+    t: f32,
+    scene_dur: f32,
+    sample_audio: &F,
+    layer: &mut Layer,
+) where
+    F: Fn(AudioReactSource, f32, f32) -> f32,
+{
+    for r in reactions {
+        if r.target != layer.id {
+            continue;
+        }
+        let Some(v) = eval_react_value(r, t, scene_dur, sample_audio) else {
+            continue;
+        };
+        match r.property.as_str() {
+            "x" => layer.transform.x = v,
+            "y" => layer.transform.y = v,
+            "scale" => {
+                layer.transform.scale_x = v;
+                layer.transform.scale_y = v;
+            }
+            "sx" => layer.transform.scale_x = v,
+            "sy" => layer.transform.scale_y = v,
+            "rot" => layer.transform.rotation_deg = v,
+            "rx" => layer.transform.rot_x_deg = v.clamp(-85.0, 85.0),
+            "ry" => layer.transform.rot_y_deg = v.clamp(-85.0, 85.0),
+            "opacity" => layer.opacity = v.clamp(0.0, 1.0),
+            "blur" => layer.blur = v.max(0.0),
+            "r" => match &mut layer.kind {
+                LayerKind::Rect { radius, .. } => *radius = v.max(0.0),
+                LayerKind::Circle { radius, .. } => *radius = v.max(0.0),
+                _ => {}
+            },
+            "arc" => {
+                if let LayerKind::Circle { arc_sweep_deg, .. } = &mut layer.kind {
+                    *arc_sweep_deg = v;
+                }
+            }
+            "morph" => {
+                if let LayerKind::Svg { morph, .. } = &mut layer.kind {
+                    *morph = v.clamp(0.0, 1.0);
+                }
+            }
+            _ => {}
+        }
     }
 }
 

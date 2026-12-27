@@ -1,9 +1,11 @@
+pub mod apng;
 #[cfg(target_os = "macos")]
 pub mod apple_hw;
 pub mod ffmpeg_pipe;
 pub mod gif;
 pub mod mp4_mux;
 
+pub use apng::write_animated_apng;
 pub use gif::write_animated_gif;
 use kyne_audio::AudioBuffer;
 use std::path::Path;
@@ -220,6 +222,7 @@ pub fn available_encoders() -> &'static [&'static str] {
             "native-videotoolbox-h264-aac",
             "native-videotoolbox-hevc-aac",
             "native-videotoolbox-prores4444-alpha",
+            "pure-rust-apng",
             "pure-rust-gif89a",
             "png-sequence",
             "ffmpeg-pipe",
@@ -230,7 +233,15 @@ pub fn available_encoders() -> &'static [&'static str] {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        &["pure-rust-gif89a", "png-sequence", "ffmpeg-pipe", "png", "wav", "contact-sheet"]
+        &[
+            "pure-rust-apng",
+            "pure-rust-gif89a",
+            "png-sequence",
+            "ffmpeg-pipe",
+            "png",
+            "wav",
+            "contact-sheet",
+        ]
     }
 }
 

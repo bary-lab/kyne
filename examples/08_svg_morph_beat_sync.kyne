@@ -1,0 +1,100 @@
+# Kyne Flagship Showcase 08: True SVG Vector Path Morphing + Automatic Audio @Beat Sync (1920x1080 @ 60fps, 6.0s)
+# Showcases ALL v4.3 breakthroughs:
+# - True cubic Bézier SVG Path Morphing (`morph_to="..."`, `anim ID morph 0 -> 1`, De Casteljau subdivision)
+# - Automatic spectral-flux beat & bass detection driving zero-keyframe `react` bindings (`beat`, `bass`, `energy`)
+# - Pure-Rust 24-bit+Alpha APNG (`--format apng`) & MP4/HEVC/GIF delivery
+
+canvas 1920x1080 @60 dur=6.0 bg=#040712
+grade aces exp=1.06 contrast=1.08 sat=1.14 vig=0.26 grain=0.010 bloom=0.30:0.74:1.6
+
+# ==================== DEEP COSMIC AURORA & PERSPECTIVE FLOOR ====================
+mesh bg_aurora x=960 y=540 w=1920 h=1080 colors=#040712,#1B1248,#083656,#340B46 speed=0.72 scale=1.12 seed=23 t=0.0..6.0
+grid bg_floor style=perspective x=960 y=540 w=1920 h=1080 spacing=56 thickness=1.2 color=#38BDF826 fade=0.84 scroll_y=44 t=0.0..6.0
+particles bokeh x=960 y=540 w=1920 h=1080 count=36 color=#7DD3FC34 min_r=2 max_r=6 speed=28 seed=88 t=0.0..6.0
+
+# Beat-reactive central energy halo & concentric rings (driven purely by `react`, zero manual keyframes!)
+circle aura_core x=960 y=468 r=340 fill=radial(#38BDF840,#6366F120@0.5,#04071200) blend=screen t=0.0..6.0
+circle beat_ring_outer x=960 y=468 r=252 fill=#00000000 stroke=#38BDF866:2.4 t=0.0..6.0
+circle beat_ring_inner x=960 y=468 r=204 fill=#070E22A8 stroke=#818CF888:2.0 backdrop_blur=18 shadow=0:24:60:#000000AA t=0.0..6.0
+
+# ==================== TOP HEADER & BILINGUAL SUBTITLE ====================
+text hdr_title "SVG Vector Morph · Auto @Beat Sync" x=960 y=96 size=58 weight=800 fill=linear(90,#FFFFFF,#7DD3FC,#F472B6) tracking=-1.8 t=0.0..6.0
+text hdr_sub "De Casteljau 矢量变形 · 120 BPM 音乐节拍自动响应 · 纯 Rust 24 位透明 APNG" x=960 y=156 size=24 weight=500 fill=#CBD5E1 t=0.0..6.0
+
+# ==================== 3-STAGE CENTERPIECE SVG PATH MORPHING ====================
+# Stage 1 (0.0s - 2.0s): Sharp Precision Hexagon -> 4-Point AI Spark Star
+svg morph_s1 x=960 y=468 w=310 h=310 src="<svg viewBox='0 0 100 100'><path d='M50 8 L88 29 L88 71 L50 92 L12 71 L12 29 Z'/></svg>" morph_to="<svg viewBox='0 0 100 100'><path d='M50 6 C54 34 66 46 94 50 C66 54 54 66 50 94 C46 66 34 54 6 50 C34 46 46 34 50 6 Z'/></svg>" fill=linear(135,#38BDF8,#818CF8,#F472B6) stroke=#FFFFFFDD:2.8 t=0.0..2.00
+anim morph_s1 morph 0 -> 1 0.35..1.85 ease=spring(150,18,1)
+
+# Stage 2 (2.0s - 4.0s): 4-Point AI Spark Star -> Rounded Broadcast Play Prism
+svg morph_s2 x=960 y=468 w=310 h=310 src="<svg viewBox='0 0 100 100'><path d='M50 6 C54 34 66 46 94 50 C66 54 54 66 50 94 C46 66 34 54 6 50 C34 46 46 34 50 6 Z'/></svg>" morph_to="<svg viewBox='0 0 100 100'><path d='M26 16 C26 11 32 9 36 12 L84 44 C88 47 88 53 84 56 L36 88 C32 91 26 89 26 84 Z'/></svg>" fill=linear(135,#34D399,#38BDF8,#818CF8) stroke=#FFFFFFDD:2.8 t=2.00..4.00
+anim morph_s2 morph 0 -> 1 2.25..3.75 ease=spring(150,18,1)
+
+# Stage 3 (4.0s - 6.0s): Broadcast Play Prism -> Kinetic 8-Point Crest Shield
+svg morph_s3 x=960 y=468 w=310 h=310 src="<svg viewBox='0 0 100 100'><path d='M26 16 C26 11 32 9 36 12 L84 44 C88 47 88 53 84 56 L36 88 C32 91 26 89 26 84 Z'/></svg>" morph_to="<svg viewBox='0 0 100 100'><path d='M50 6 L64 22 L86 20 L82 42 L94 58 L74 68 L68 90 L50 80 L32 90 L26 68 L6 58 L18 42 L14 20 L36 22 Z'/></svg>" fill=linear(135,#F472B6,#A855F7,#38BDF8) stroke=#FFFFFFDD:2.8 t=4.00..6.00
+anim morph_s3 morph 0 -> 1 4.25..5.65 ease=spring(150,18,1)
+
+# Twin Flanking Morphing Satellites (Circle <-> Diamond reacting continuously to bass!)
+svg sat_l x=460 y=468 w=156 h=156 src="<svg viewBox='0 0 100 100'><circle cx='50' cy='50' r='36'/></svg>" morph_to="<svg viewBox='0 0 100 100'><path d='M50 8 L92 50 L50 92 L8 50 Z'/></svg>" fill=#38BDF833 stroke=#38BDF8DD:3.0 t=0.0..6.0
+svg sat_r x=1460 y=468 w=156 h=156 src="<svg viewBox='0 0 100 100'><path d='M50 8 L92 50 L50 92 L8 50 Z'/></svg>" morph_to="<svg viewBox='0 0 100 100'><circle cx='50' cy='50' r='36'/></svg>" fill=#F472B633 stroke=#F472B6DD:3.0 t=0.0..6.0
+anim sat_l.rot 0 -> 180 t=0.0..6.0 ease=linear
+anim sat_r.rot 0 -> -180 t=0.0..6.0 ease=linear
+
+# Stage indicator label directly beneath center emblem
+text stage_lbl_1 "STAGE 01 · HEXAGON → AI SPARK" x=960 y=740 size=22 weight=700 fill=#7DD3FC mono=true tracking=1.6 t=0.0..2.00
+text stage_lbl_2 "STAGE 02 · AI SPARK → PLAY PRISM" x=960 y=740 size=22 weight=700 fill=#6EE7B7 mono=true tracking=1.6 t=2.00..4.00
+text stage_lbl_3 "STAGE 03 · PLAY PRISM → CREST" x=960 y=740 size=22 weight=700 fill=#F9A8D4 mono=true tracking=1.6 t=4.00..6.00
+
+# ==================== BOTTOM BEAT-REACTIVE FLEXBOX TELEMETRY ROW ====================
+row cards_row x=960 y=878 gap=34 align=center t=0.0..6.0
+  rect card_morph parent=cards_row w=520 h=152 r=24 fill=#0B1328DD stroke=#38BDF870:1.6 backdrop_blur=20 shadow=0:16:40:#00000099
+  rect card_beat parent=cards_row w=520 h=152 r=24 fill=#13112CDD stroke=#A855F770:1.6 backdrop_blur=20 shadow=0:16:40:#00000099
+  rect card_apng parent=cards_row w=520 h=152 r=24 fill=#0A1924DD stroke=#34D39970:1.6 backdrop_blur=20 shadow=0:16:40:#00000099
+
+col cm_in parent=card_morph gap=8 align=center
+  text cm_k "CUBIC BÉZIER MORPH" parent=cm_in size=18 weight=700 fill=#7DD3FC mono=true tracking=1.4
+  text cm_v "morph_to + De Casteljau" parent=cm_in size=30 weight=800 fill=#FFFFFF
+  text cm_s "Zero-twist winding alignment" parent=cm_in size=20 weight=500 fill=#CBD5E1
+
+col cb_in parent=card_beat gap=8 align=center
+  text cb_k "SPECTRAL-FLUX ONSET" parent=cb_in size=18 weight=700 fill=#E9D5FF mono=true tracking=1.4
+  text cb_v "120 BPM · react @beat" parent=cb_in size=30 weight=800 fill=#FFFFFF
+  text cb_s "Zero manual pulse keyframes" parent=cb_in size=20 weight=500 fill=#CBD5E1
+
+col ca_in parent=card_apng gap=8 align=center
+  text ca_k "ZERO-FFMPEG APNG" parent=ca_in size=18 weight=700 fill=#6EE7B7 mono=true tracking=1.4
+  text ca_v "24-Bit RGB + 8-Bit Alpha" parent=ca_in size=30 weight=800 fill=#FFFFFF
+  text ca_s "kyne render --format apng" parent=ca_in size=20 weight=500 fill=#CBD5E1
+
+# Mirrored live FFT bar strip at bottom edge (inside 95% safe area)
+audio_viz beat_eq style=bars x=960 y=992 w=1320 h=52 bars=48 fill=linear(90,#38BDF8,#818CF8,#F472B6) mirror=true gain=2.2 t=0.0..6.0
+
+# ==================== AUTOMATIC AUDIO-REACTIVE EXPRESSIONS (ZERO MANUAL PULSE KEYFRAMES!) ====================
+react cam zoom @beat min=1.00 max=1.04 smoothing=0.14
+react grade bloom @beat min=0.28 max=0.66 smoothing=0.16
+react aura_core scale @bass min=0.92 max=1.22 smoothing=0.12
+react beat_ring_outer scale @beat min=0.98 max=1.12 smoothing=0.14
+react beat_ring_inner scale @beat min=0.99 max=1.07 smoothing=0.12
+react morph_s1 scale @beat min=0.98 max=1.15 smoothing=0.14
+react morph_s2 scale @beat min=0.98 max=1.15 smoothing=0.14
+react morph_s3 scale @beat min=0.98 max=1.15 smoothing=0.14
+react sat_l morph @bass min=0.0 max=1.0 smoothing=0.14
+react sat_r morph @energy min=0.0 max=1.0 smoothing=0.14
+
+# ==================== 120 BPM 48KHZ PROCEDURAL SOUNDTRACK ====================
+audio pad_bed synth=pad freq=110 t=0.0 dur=6.0 vol=-14db fade=0.08:0.10 lowpass=2200
+audio arp_groove synth=arp freq=220 t=0.0 dur=6.0 vol=-11db fade=0.05:0.05
+audio k01 synth=sub_hit freq=58 t=0.25 vol=-3db
+audio k02 synth=sub_hit freq=58 t=0.75 vol=-3db
+audio k03 synth=sub_hit freq=58 t=1.25 vol=-3db
+audio k04 synth=sub_hit freq=58 t=1.75 vol=-3db
+audio k05 synth=sub_hit freq=58 t=2.25 vol=-3db
+audio k06 synth=sub_hit freq=58 t=2.75 vol=-3db
+audio k07 synth=sub_hit freq=58 t=3.25 vol=-3db
+audio k08 synth=sub_hit freq=58 t=3.75 vol=-3db
+audio k09 synth=sub_hit freq=58 t=4.25 vol=-3db
+audio k10 synth=sub_hit freq=58 t=4.75 vol=-3db
+audio k11 synth=sub_hit freq=58 t=5.25 vol=-3db
+audio k12 synth=sub_hit freq=58 t=5.75 vol=-3db
+audio chime_mid synth=chime freq=523.25 t=2.00 dur=0.70 vol=-9db
+audio chime_end synth=chime freq=659.25 t=4.00 dur=0.70 vol=-9db

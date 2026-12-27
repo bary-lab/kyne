@@ -1,4 +1,4 @@
-use kyne_core::{AudioSynthKind, AudioTrack, Scene};
+use kyne_core::{AudioReactSource, AudioSynthKind, AudioTrack, Scene};
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -20,6 +20,89 @@ pub struct AudioMetrics {
     pub peak_dbfs: f32,
     pub clipped_samples: usize,
     pub is_silent: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct BeatAnalysis {
+    pub bpm: Option<f32>,
+    pub beats_sec: Vec<f32>,
+    pub duration_sec: f32,
+    pub hop_sec: f32,
+    /// Normalized low-frequency bass energy `[0..1]` per FFT hop (40–220 Hz).
+    pub bass_curve: Vec<f32>,
+    /// Normalized full-band RMS loudness `[0..1]` per FFT hop.
+    pub energy_curve: Vec<f32>,
+}
+
+impl BeatAnalysis {
+    /// Smooth decaying beat-pulse envelope in `[0, 1]` peaking at `1.0` on every detected beat onset.
+    pub fn beat_energy(&self, t_sec: f32, decay_sec: f32) -> f32 {
+        if self.beats_sec.is_empty() || !t_sec.is_finite() {
+            return 0.0;
+        }
+        let decay = decay_sec.clamp(0.03, 2.0);
+        let attack = 0.015f32;
+        let idx = self.beats_sec.partition_point(|&bt| bt <= t_sec);
+        let mut pulse = 0.0f32;
+        if idx > 0 {
+            let dt = (t_sec - self.beats_sec[idx - 1]).max(0.0);
+            pulse = pulse.max((-dt / decay).exp());
+        }
+        // Subtle 15ms pre-attack ramp into the upcoming beat so motion blur feels tight
+        if idx < self.beats_sec.len() {
+            let until = (self.beats_sec[idx] - t_sec).max(0.0);
+            if until < attack {
+                let pre = 1.0 - (until / attack);
+                pulse = pulse.max(pre * pre);
+            }
+        }
+        pulse.clamp(0.0, 1.0)
+    }
+
+    fn sample_curve(curve: &[f32], hop_sec: f32, t_sec: f32, smoothing_sec: f32) -> f32 {
+        if curve.is_empty() || hop_sec <= 1e-6 || !t_sec.is_finite() {
+            return 0.0;
+        }
+        let center_f = (t_sec.max(0.0) / hop_sec).clamp(0.0, (curve.len() - 1) as f32);
+        let half_win = ((smoothing_sec.clamp(0.01, 1.0) * 0.5) / hop_sec).round() as usize;
+        if half_win == 0 {
+            let i0 = center_f.floor() as usize;
+            let i1 = (i0 + 1).min(curve.len() - 1);
+            let frac = center_f - i0 as f32;
+            return (curve[i0] * (1.0 - frac) + curve[i1] * frac).clamp(0.0, 1.0);
+        }
+        let c = center_f.round() as usize;
+        let lo = c.saturating_sub(half_win);
+        let hi = (c + half_win + 1).min(curve.len());
+        let mut wsum = 0.0f32;
+        let mut acc = 0.0f32;
+        for (i, &val) in curve.iter().enumerate().take(hi).skip(lo) {
+            let dist = (i as f32 - center_f).abs() / (half_win as f32 + 1.0);
+            let w = (1.0 - dist).max(0.05);
+            acc += val * w;
+            wsum += w;
+        }
+        (acc / wsum.max(1e-5)).clamp(0.0, 1.0)
+    }
+
+    /// Smooth normalized low-frequency bass energy `[0, 1]` at `t_sec`.
+    pub fn bass_energy(&self, t_sec: f32, smoothing_sec: f32) -> f32 {
+        Self::sample_curve(&self.bass_curve, self.hop_sec, t_sec, smoothing_sec)
+    }
+
+    /// Smooth normalized full-band RMS energy `[0, 1]` at `t_sec`.
+    pub fn rms_energy(&self, t_sec: f32, smoothing_sec: f32) -> f32 {
+        Self::sample_curve(&self.energy_curve, self.hop_sec, t_sec, smoothing_sec)
+    }
+
+    /// Sample a declarative `react` audio source (`Beat`, `Bass`, or `Energy`) at `t_sec`.
+    pub fn sample_source(&self, source: AudioReactSource, t_sec: f32, smoothing_sec: f32) -> f32 {
+        match source {
+            AudioReactSource::Beat => self.beat_energy(t_sec, smoothing_sec),
+            AudioReactSource::Bass => self.bass_energy(t_sec, smoothing_sec),
+            AudioReactSource::Energy => self.rms_energy(t_sec, smoothing_sec),
+        }
+    }
 }
 
 impl AudioBuffer {
@@ -116,38 +199,57 @@ impl AudioBuffer {
         out
     }
 
-    /// Detect rhythmic beat / transient onset timestamps (in seconds) and estimated BPM
-    /// using half-wave rectified spectral flux on 1024-pt Hann-windowed FFT frames (512-sample hop).
-    pub fn detect_beats(&self, min_gap_sec: f32) -> (Vec<f32>, Option<f32>) {
+    /// Full spectral-flux onset detection, BPM estimation, and normalized bass/RMS envelopes.
+    pub fn analyze_beats(&self, min_gap_sec: f32) -> BeatAnalysis {
         const N: usize = 1024;
         const HOP: usize = 512;
         let frames = self.frame_count();
-        if frames < N * 2 {
-            return (Vec::new(), None);
-        }
         let sr = self.sample_rate.max(8000) as f32;
+        let hop_sec = HOP as f32 / sr;
+        if frames < N * 2 {
+            return BeatAnalysis {
+                bpm: None,
+                beats_sec: Vec::new(),
+                duration_sec: self.duration_sec(),
+                hop_sec,
+                bass_curve: Vec::new(),
+                energy_curve: Vec::new(),
+            };
+        }
         let k_lo = ((40.0 * N as f32 / sr).floor() as usize).clamp(1, N / 2 - 2);
+        let k_bass_hi = ((220.0 * N as f32 / sr).ceil() as usize).clamp(k_lo + 1, N / 2);
         let k_hi = ((4_000.0 * N as f32 / sr).ceil() as usize).clamp(k_lo + 1, N / 2);
 
         let n_hops = (frames - N) / HOP;
         let mut prev_mag = vec![0.0f32; N / 2];
         let mut flux = Vec::with_capacity(n_hops);
+        let mut bass_raw = Vec::with_capacity(n_hops);
+        let mut energy_raw = Vec::with_capacity(n_hops);
         let mut re = [0.0f32; N];
         let mut im = [0.0f32; N];
 
         for h in 0..n_hops {
             let base = h * HOP;
+            let mut sum_sq = 0.0f32;
             for i in 0..N {
                 let fi = base + i;
                 let mono = 0.5 * (self.samples[fi * 2] + self.samples[fi * 2 + 1]);
+                sum_sq += mono * mono;
                 let hann = 0.5 * (1.0 - (TAU * i as f32 / (N - 1) as f32).cos());
                 re[i] = mono * hann;
                 im[i] = 0.0;
             }
+            energy_raw.push((sum_sq / N as f32).sqrt());
             radix2_fft(&mut re, &mut im);
+
             let mut sum_pos = 0.0f32;
+            let mut sum_bass = 0.0f32;
             for k in k_lo..k_hi {
-                let mag = re[k].hypot(im[k]).ln_1p();
+                let raw_m = re[k].hypot(im[k]);
+                if k < k_bass_hi {
+                    sum_bass += raw_m;
+                }
+                let mag = raw_m.ln_1p();
                 let diff = mag - prev_mag[k];
                 if diff > 0.0 {
                     sum_pos += diff;
@@ -155,7 +257,19 @@ impl AudioBuffer {
                 prev_mag[k] = mag;
             }
             flux.push(sum_pos / (k_hi - k_lo).max(1) as f32);
+            bass_raw.push(sum_bass / (k_bass_hi - k_lo).max(1) as f32);
         }
+
+        let peak_bass = bass_raw.iter().copied().fold(0.0f32, f32::max).max(1e-5);
+        let peak_energy = energy_raw.iter().copied().fold(0.0f32, f32::max).max(1e-5);
+        let bass_curve: Vec<f32> = bass_raw
+            .into_iter()
+            .map(|v| (v / peak_bass).powf(0.75).clamp(0.0, 1.0))
+            .collect();
+        let energy_curve: Vec<f32> = energy_raw
+            .into_iter()
+            .map(|v| (v / peak_energy).powf(0.75).clamp(0.0, 1.0))
+            .collect();
 
         let min_gap = min_gap_sec.clamp(0.10, 2.0);
         let mut beats = Vec::new();
@@ -178,7 +292,7 @@ impl AudioBuffer {
             }
         }
 
-        // Estimate BPM from median inter-onset interval (folded into 60..190 BPM)
+        // Estimate BPM from median inter-onset interval (folded into 65..185 BPM)
         let bpm = if beats.len() >= 3 {
             let mut intervals: Vec<f32> = beats
                 .windows(2)
@@ -203,7 +317,21 @@ impl AudioBuffer {
             None
         };
 
-        (beats, bpm)
+        BeatAnalysis {
+            bpm,
+            beats_sec: beats,
+            duration_sec: self.duration_sec(),
+            hop_sec,
+            bass_curve,
+            energy_curve,
+        }
+    }
+
+    /// Detect rhythmic beat / transient onset timestamps (in seconds) and estimated BPM
+    /// using half-wave rectified spectral flux on 1024-pt Hann-windowed FFT frames (512-sample hop).
+    pub fn detect_beats(&self, min_gap_sec: f32) -> (Vec<f32>, Option<f32>) {
+        let analysis = self.analyze_beats(min_gap_sec);
+        (analysis.beats_sec, analysis.bpm)
     }
 
     /// Load audio from WAV, MP3, M4A, AAC, FLAC, AIFF, CAF, or MP4/MOV soundtrack into stereo `f32`.
@@ -749,13 +877,8 @@ fn radix2_fft(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
-/// Cached scene audio mixer so 60fps audio-reactive visualizers mix audio ONCE per scene.
-pub fn mix_scene_audio_cached(scene: &Scene) -> std::sync::Arc<AudioBuffer> {
-    use std::collections::HashMap;
+fn scene_audio_hash(scene: &Scene) -> u64 {
     use std::hash::{Hash, Hasher};
-    use std::sync::{Arc, OnceLock, RwLock};
-    static AUDIO_CACHE: OnceLock<RwLock<HashMap<u64, Arc<AudioBuffer>>>> = OnceLock::new();
-
     let mut h = std::collections::hash_map::DefaultHasher::new();
     scene.canvas.duration.to_bits().hash(&mut h);
     for a in &scene.audio {
@@ -770,7 +893,16 @@ pub fn mix_scene_audio_cached(scene: &Scene) -> std::sync::Arc<AudioBuffer> {
         a.fade_in.to_bits().hash(&mut h);
         a.fade_out.to_bits().hash(&mut h);
     }
-    let key = h.finish();
+    h.finish()
+}
+
+/// Cached scene audio mixer so 60fps audio-reactive visualizers mix audio ONCE per scene.
+pub fn mix_scene_audio_cached(scene: &Scene) -> std::sync::Arc<AudioBuffer> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, OnceLock, RwLock};
+    static AUDIO_CACHE: OnceLock<RwLock<HashMap<u64, Arc<AudioBuffer>>>> = OnceLock::new();
+
+    let key = scene_audio_hash(scene);
     let cache = AUDIO_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
     if let Ok(guard) = cache.read()
         && let Some(hit) = guard.get(&key)
@@ -785,6 +917,30 @@ pub fn mix_scene_audio_cached(scene: &Scene) -> std::sync::Arc<AudioBuffer> {
         guard.insert(key, Arc::clone(&mixed));
     }
     mixed
+}
+
+/// Cached scene beat/bass/energy analyzer so 60fps `react` expressions run FFT ONCE per scene.
+pub fn analyze_scene_beats_cached(scene: &Scene) -> std::sync::Arc<BeatAnalysis> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, OnceLock, RwLock};
+    static BEAT_CACHE: OnceLock<RwLock<HashMap<u64, Arc<BeatAnalysis>>>> = OnceLock::new();
+
+    let key = scene_audio_hash(scene);
+    let cache = BEAT_CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(guard) = cache.read()
+        && let Some(hit) = guard.get(&key)
+    {
+        return Arc::clone(hit);
+    }
+    let mixed = mix_scene_audio_cached(scene);
+    let analyzed = Arc::new(mixed.analyze_beats(0.22));
+    if let Ok(mut guard) = cache.write() {
+        if guard.len() > 16 {
+            guard.clear();
+        }
+        guard.insert(key, Arc::clone(&analyzed));
+    }
+    analyzed
 }
 
 #[cfg(target_os = "macos")]
@@ -1052,5 +1208,30 @@ mod tests {
             (bpm - 120.0).abs() <= 6.0,
             "expected ~120 BPM for 0.5s kicks, got {bpm}"
         );
+    }
+
+    #[test]
+    fn beat_analysis_envelopes_peak_on_kicks_and_decay_cleanly() {
+        let scene = parse_scene(
+            r#"
+            canvas 640x360 @60 dur=2.5
+            audio k1 synth=sub_hit freq=60 t=0.50 vol=-3db
+            audio k2 synth=sub_hit freq=60 t=1.00 vol=-3db
+            audio k3 synth=sub_hit freq=60 t=1.50 vol=-3db
+            audio k4 synth=sub_hit freq=60 t=2.00 vol=-3db
+            "#,
+        )
+        .unwrap();
+        let analysis = analyze_scene_beats_cached(&scene);
+        assert!(analysis.beats_sec.len() >= 3);
+        let first_bt = analysis.beats_sec[0];
+        let on_beat = analysis.beat_energy(first_bt + 0.005, 0.14);
+        let off_beat = analysis.beat_energy(first_bt + 0.35, 0.14);
+        assert!(
+            on_beat > 0.85 && off_beat < 0.20,
+            "expected sharp decaying beat pulse: on={on_beat:.3}, off={off_beat:.3}"
+        );
+        assert!(analysis.bass_energy(first_bt + 0.02, 0.08) > 0.3);
+        assert!(analysis.rms_energy(first_bt + 0.02, 0.08) > 0.2);
     }
 }

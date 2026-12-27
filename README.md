@@ -1,4 +1,4 @@
-# kyne `v4.2`
+# kyne `v4.3`
 
 [![CI](https://github.com/bary-lab/kyne/actions/workflows/ci.yml/badge.svg)](https://github.com/bary-lab/kyne/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/bary-lab/kyne)](https://github.com/bary-lab/kyne/releases/latest)
@@ -7,9 +7,9 @@
 **AI-Native Headless GPU Programmatic Video & Motion Graphics Engine — Written in Pure Rust.**
 
 > **One binary. Zero Chromium. Zero Node. Zero Python. Zero FFmpeg required.**  
-> **`1.11 MiB` CPU Lite (`51.6 fps`) · `2.51 MiB` Metal/Vulkan/DX12 GPU (`220.6 fps`) · Native `.srt`/`.vtt`/Whisper JSON Word-Level Animated Captions · True 180° Shutter Motion Blur · 3-OS Prebuilt Releases (macOS / Linux / Windows) · Hardware MP4/HEVC Decode · ProRes 4444 Alpha `.mov` (`266 fps`) · Flexbox · Track Mattes · 2.5D Tilt · Embedded `kyne studio` · `< 1,000`-token DSL & Slim 5-Tool MCP**
+> **`1.14 MiB` CPU Lite (`51.6 fps`) · `2.52 MiB` Metal/Vulkan/DX12 GPU (`220.6 fps`) · True SVG Vector Path Morphing · Auto `@beat`/`@bass`/`@energy` Audio Reactions · Pure-Rust 24-Bit+Alpha APNG · Native `.srt`/`.vtt`/Whisper Captions · True 180° Shutter Motion Blur · 3-OS Prebuilt Releases · ProRes 4444 Alpha `.mov` (`266 fps`) · Flexbox · Track Mattes · 2.5D Tilt · Embedded `kyne studio` · `< 1,000`-token DSL & Slim 5-Tool MCP**
 
-English | [简体中文](./README_ZH.md) · [Benchmark Report](./BENCHMARK_REPORT.md) · [Competitor Analysis](./COMPETITOR_ANALYSIS.md) · [50-Release Iteration Log](./ITERATION_LOG.md)
+English | [简体中文](./README_ZH.md) · [Benchmark Report](./BENCHMARK_REPORT.md) · [Competitor Analysis](./COMPETITOR_ANALYSIS.md) · [51-Release Iteration Log](./ITERATION_LOG.md)
 
 ![Kyne vs Legacy & Browser Stacks — Apple M5 Same-Machine Benchmarks](./docs/assets/ab_benchmark_charts.png)
 
@@ -49,9 +49,9 @@ Measured live on Apple M5 (10-core CPU / 10-core Metal GPU, 24 GB RAM), warmed m
 
 ---
 
-## Seven Commercial-Grade 60fps Flagship Showcases
+## Eight Commercial-Grade 60fps Flagship Showcases
 
-All seven 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval` (including WCAG 2.1 contrast) with **0 issues** and render full H.264 / HEVC + AAC MP4 faster than real-time (`60.6–191.8 fps`):
+All eight 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval` (including WCAG 2.1 contrast) with **0 issues** and render full H.264 / HEVC + AAC MP4 faster than real-time (`60.6–191.8 fps`):
 
 ### 1. Apple / Linear Product Launch Film — `160.7 fps` HEVC (`2.24 s` · `6.2 MB`) / `155.0 fps` H.264
 > 3 acts · 5 VisionOS frosted-glass cards with top-edge specular rim bevels · SVG marks · precomputed bokeh particles · zoom-blur transitions · ACES + quarter-res HDR bloom · 8-track procedural sound design ([`examples/showcase_01_product_launch.kyne`](./examples/showcase_01_product_launch.kyne))
@@ -88,18 +88,24 @@ All seven 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval`
 
 ![Showcase 07: 9:16 AI Shorts with Native SRT Word-Level Captions & 180° Shutter Motion Blur](./docs/assets/showcase_07_final.png)
 
+### 8. True SVG Vector Path Morphing + Automatic `@beat` Sync & 24-Bit APNG (`v4.3` Showcase)
+> Multi-stage cubic-Bézier SVG morphing (`morph_to` + `anim ID morph 0 -> 1` via exact De Casteljau subdivision & zero-twist winding alignment: Hexagon → AI Spark Star → Play Prism → 8-Point Crest) · zero-keyframe audio-reactive expressions (`react cam zoom @beat`, `react grade bloom @beat`, `react sat_l morph @bass`) driven by spectral-flux beat/BPM onset detection (`kyne analyze`) · pure-Rust 24-bit+Alpha APNG (`--format apng`) export across all 3 OSes ([`examples/08_svg_morph_beat_sync.kyne`](./examples/08_svg_morph_beat_sync.kyne))
+
+![Showcase 08: SVG Vector Path Morphing & Automatic Audio Beat Sync Contact Sheet](./docs/assets/showcase_08_final.png)
+
 ---
 
-## Core Capabilities (`v4.2`)
+## Core Capabilities (`v4.3`)
 
 | Subsystem | Implementation Highlights |
 |---|---|
-| **Two Extreme Tiers** | `kyne-lite` (`1.11 MiB`, pure CPU zero-GPU w/ L1-cached exact sRGB LUTs — `51.6 fps`) & `kyne` (`2.51 MiB`, unified `wgpu 30` Metal / Vulkan / DX12 compute shaders w/ Lavapipe/WARP fallback — `220.6 fps` end-to-end / `233.8 fps` pure GPU) |
+| **Two Extreme Tiers** | `kyne-lite` (`1.14 MiB`, pure CPU zero-GPU w/ L1-cached exact sRGB LUTs — `51.6 fps`) & `kyne` (`2.52 MiB`, unified `wgpu 30` Metal / Vulkan / DX12 compute shaders w/ Lavapipe/WARP fallback — `220.6 fps` end-to-end / `233.8 fps` pure GPU) |
+| **SVG Morphing & Beat-Sync** | **True Cubic-Bézier SVG Path Morphing (`morph_to`, `morph=0..1`)** with uniform De Casteljau subdivision & optimal closed-loop winding alignment; **Spectral-Flux Beat/BPM Analyzer (`kyne analyze`)** + zero-keyframe **`react <id> <prop> @beat\|@bass\|@energy`** modulation for camera zoom, bloom, scale, and morph |
 | **Native Subtitles & AI Shorts** | Zero-dependency `.srt` (SubRip), `.vtt` (WebVTT + inline word timestamps), and Whisper JSON parser (`subtitles "f.srt" style=pill\|karaoke\|cinema\|boxed`) synthesizing bilingual CJK + Latin word-level active highlight pill captions with broadcast-safe contrast & spring pop-in |
-| **Native Video & Audio Ingest** | Zero-FFmpeg hardware H.264/HEVC/ProRes video decoding (`video` directive via Apple `AVFoundation` `AVAssetReader` — `110.8 fps` dual 1080p60 stream!) + native MP3/M4A/AAC/FLAC/MP4 soundtrack decoding (`ExtAudioFile`) + spectral-flux beat/BPM detection (`kyne inspect --beats`) |
+| **Native Video & Audio Ingest** | Zero-FFmpeg hardware H.264/HEVC/ProRes video decoding (`video` directive via Apple `AVFoundation` `AVAssetReader` — `110.8 fps` dual 1080p60 stream!) + native MP3/M4A/AAC/FLAC/MP4 soundtrack decoding (`ExtAudioFile`) + beat/BPM onset analysis (`kyne analyze`) |
 | **GPU Compositing, Shutter & 2.5D** | Linear-light HDR `f32` compositing, **true multi-subframe temporal shutter motion blur (`shutter=180`)** with dedicated lazy GPU `fb_accum` (0% regression at `shutter=0`), tight AABB workgroup scissoring, triple-buffered async NV12 readback, **After Effects Alpha Track Mattes (`mask=ID`)**, **2.5D Perspective Homography (`rx`/`ry`/`persp`)**, frosted glass & 2.4× anamorphic bloom, `mesh` aurora & `grid`, ACES/AgX |
 | **Layout, Typography & Vector** | **Zero-Math Flexbox Auto-Layout (`row`/`col` with `gap`, `pad`, `align`, nested bottom-up resolution)**; analytical Spring & Cubic Bézier; Kinetic Typography (`stagger=char\|word\|mask`, glowing `karaoke`); AE SVG Trim Paths (`trim_start`/`trim_end` + `tip_glow=true`) + `poly`/`star`; optical CJK+Latin typography |
-| **Pro Multi-Format Delivery** | Pure-Rust FastStart ISO-BMFF MP4 / QuickTime MOV muxer + native VideoToolbox **H.264 (`avc1`)**, **HEVC (`hvc1` — 30%–36% smaller)**, **Apple ProRes 4444 with 32-bit Straight Alpha (`.mov` / `ap4h` @ `266.2 fps`, `bg=transparent`)**, AudioToolbox AAC-LC, pure-Rust **Animated GIF89a**, **PNG Sequences**, plus `--encoder ffmpeg` fallback |
+| **Pro Multi-Format Delivery** | Pure-Rust FastStart ISO-BMFF MP4 / QuickTime MOV muxer + native VideoToolbox **H.264 (`avc1`)**, **HEVC (`hvc1` — 30%–36% smaller)**, **Apple ProRes 4444 with 32-bit Straight Alpha (`.mov` / `ap4h` @ `266.2 fps`, `bg=transparent`)**, AudioToolbox AAC-LC, pure-Rust **24-bit+Alpha APNG (`--format apng` / `.apng`)**, **Animated GIF89a**, **PNG Sequences**, plus `--encoder ffmpeg` fallback |
 | **Embedded Studio & AI Loop** | **Zero-Chromium Hot-Reload Timeline UI (`kyne studio script.kyne`)** embedded in the single binary (`+17 KiB`); `< 1,000`-token Kyne-Pipe DSL w/ cycle-safe `include` & `--aspect` smart auto-reframe; Slim 5-tool MCP (`< 1,000` tokens); 6-axis `eval --autofix` (incl. WCAG 2.1 contrast); RGB-SSIM `kyne diff` |
 
 ---
@@ -112,25 +118,25 @@ Download prebuilt `kyne` (GPU) or `kyne-lite` (ultra-light CPU) archives plus `S
 
 ```bash
 # macOS (Apple Silicon arm64) — GPU tier (`kyne`) or CPU tier (`kyne-lite`)
-curl -fL https://github.com/bary-lab/kyne/releases/download/v4.2.0/kyne-v4.2.0-macos-arm64.tar.gz | tar -xz
-./kyne-v4.2.0-macos-arm64/kyne --version
+curl -fL https://github.com/bary-lab/kyne/releases/download/v4.3.0/kyne-v4.3.0-macos-arm64.tar.gz | tar -xz
+./kyne-v4.3.0-macos-arm64/kyne --version
 
 # Linux (x86_64) — GPU tier (Vulkan/Lavapipe) or zero-GPU `kyne-lite`
-curl -fL https://github.com/bary-lab/kyne/releases/download/v4.2.0/kyne-v4.2.0-linux-x86_64.tar.gz | tar -xz
-./kyne-v4.2.0-linux-x86_64/kyne --version
+curl -fL https://github.com/bary-lab/kyne/releases/download/v4.3.0/kyne-v4.3.0-linux-x86_64.tar.gz | tar -xz
+./kyne-v4.3.0-linux-x86_64/kyne --version
 
 # Windows (x86_64 PowerShell)
-# Invoke-WebRequest https://github.com/bary-lab/kyne/releases/download/v4.2.0/kyne-v4.2.0-windows-x86_64.zip -OutFile kyne.zip
+# Invoke-WebRequest https://github.com/bary-lab/kyne/releases/download/v4.3.0/kyne-v4.3.0-windows-x86_64.zip -OutFile kyne.zip
 # Expand-Archive kyne.zip -DestinationPath .
 ```
 
 ### 2. Or Build Both Tiers from Source (`release-lite`)
 
 ```bash
-# Ultra-light zero-GPU CPU tier (1.11 MiB)
+# Ultra-light zero-GPU CPU tier (1.14 MiB)
 cargo build --profile release-lite -p kyne-cli --no-default-features --bin kyne-lite
 
-# Full wgpu (Metal / Vulkan / DX12) GPU tier (2.51 MiB)
+# Full wgpu (Metal / Vulkan / DX12) GPU tier (2.52 MiB)
 cargo build --profile release-lite -p kyne-cli --bin kyne
 ```
 
@@ -209,7 +215,7 @@ crates/
 ├── kyne-cpu      # Linear HDR CPU compositor, mesh/grid/karaoke/audio_viz, quarter-res glass/bloom, charts, WCAG eval --autofix
 ├── kyne-gpu      # Optional wgpu 30 compute compositor (Metal/Vulkan/DX12), tight scissor, triple-buffered NV12 pack
 ├── kyne-encode   # Pure-Rust FastStart ISO-BMFF MP4 (H.264/HEVC) + pure-Rust GIF89a + Apple VT/AT FFI + FFmpeg fallback
-└── kyne-cli      # Dual binaries (`kyne` & `kyne-lite`), Slim 5-tool MCP server, `bench`, RGB-SSIM `diff`, 24-test chaos suite
+└── kyne-cli      # Dual binaries (`kyne` & `kyne-lite`), Slim 5-tool MCP server, `analyze`, `bench`, RGB-SSIM `diff`, 28-test chaos suite
 ```
 
 ## Verification & Quality Gates
@@ -218,16 +224,16 @@ crates/
 # Launch zero-Chromium live hot-reload interactive timeline UI (http://127.0.0.1:4173)
 ./target/release-lite/kyne studio examples/showcase_06_video_composite_3d.kyne
 
-# Export transparent Apple ProRes 4444 (.mov with 32-bit straight alpha @ 266 fps!)
-./target/release-lite/kyne render lower_third.kyne -o overlay_alpha.mov
+# Export transparent 24-bit+Alpha APNG (zero FFmpeg, works on macOS/Linux/Windows!)
+./target/release-lite/kyne render overlay.kyne --format apng -o overlay.apng
 
-# Inspect any MP4/MP3/M4A file & detect musical beat timestamps + BPM
-./target/release-lite/kyne inspect examples/out/showcase_04_vertical_short.mp4 --beats
+# Analyze musical beats, BPM & spectral energy on any audio file or .kyne scene
+./target/release-lite/kyne analyze examples/08_svg_morph_beat_sync.kyne --json
 
-# Full workspace unit + 24 cross-platform chaos/subtitles/shutter/studio/ProRes/video/MCP/parity tests (63/63)
+# Full workspace unit + 28 cross-platform chaos/morph/beat/APNG/subtitles/shutter/studio/MCP tests (70/70)
 RUSTFLAGS="-D warnings" cargo test --workspace
 
-# Zero-GPU `kyne-lite` tier tests (25/25)
+# Zero-GPU `kyne-lite` tier tests (29/29)
 RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features
 
 # Zero-warning strict Clippy across all targets (GPU & Lite)

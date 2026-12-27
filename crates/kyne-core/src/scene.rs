@@ -16,6 +16,8 @@ pub struct Scene {
     pub transitions: Vec<Transition>,
     #[serde(default)]
     pub audio: Vec<AudioTrack>,
+    #[serde(default)]
+    pub reactions: Vec<AudioReactTrack>,
 }
 
 impl Scene {
@@ -688,6 +690,10 @@ pub enum LayerKind {
         trim_end: f32,
         #[serde(default)]
         tip_glow: bool,
+        #[serde(default)]
+        morph_to: Option<String>,
+        #[serde(default)]
+        morph: f32,
     },
     Image {
         src: String,
@@ -936,4 +942,33 @@ impl Default for AudioTrack {
             highpass_hz: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioReactSource {
+    #[default]
+    Beat,
+    Bass,
+    Energy,
+}
+
+fn default_react_smoothing() -> f32 {
+    0.16
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AudioReactTrack {
+    pub target: String,
+    pub property: String,
+    #[serde(default)]
+    pub source: AudioReactSource,
+    pub min: f32,
+    pub max: f32,
+    #[serde(default = "default_react_smoothing")]
+    pub smoothing: f32,
+    #[serde(default)]
+    pub start: f32,
+    #[serde(default)]
+    pub end: Option<f32>,
 }

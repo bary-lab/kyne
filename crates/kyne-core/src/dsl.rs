@@ -1,8 +1,9 @@
 use crate::color::{BlendMode, Fill, Rgba8};
 use crate::scene::{
-    AnimTrack, AudioSynthKind, AudioTrack, AudioVizStyle, ChartKind, ChartSeries, Easing,
-    EnterExit, FitMode, GridStyle, Layer, LayerKind, ParticlesConfig, Scene, Shadow, StackAlign,
-    StackDir, Stroke, TextAlign, TextStagger, ToneMap, Transition, TransitionKind,
+    AnimTrack, AudioReactSource, AudioReactTrack, AudioSynthKind, AudioTrack, AudioVizStyle,
+    ChartKind, ChartSeries, Easing, EnterExit, FitMode, GridStyle, Layer, LayerKind,
+    ParticlesConfig, Scene, Shadow, StackAlign, StackDir, Stroke, TextAlign, TextStagger, ToneMap,
+    Transition, TransitionKind,
 };
 use crate::subtitles::{
     SubtitleConfig, SubtitleStyle, parse_subtitles, synthesize_subtitle_layers,
@@ -181,6 +182,7 @@ fn parse_script_into(
                 scene.layers.push(parse_stack(&tokens[1..], StackDir::Col, line_no)?)
             }
             "anim" => scene.animations.push(parse_anim(&tokens[1..], line_no)?),
+            "react" => scene.reactions.push(parse_react(&tokens[1..], line_no)?),
             "trans" => scene.transitions.push(parse_trans(&tokens[1..], line_no)?),
             "audio" => scene.audio.push(parse_audio(&tokens[1..], line_no)?),
             "subtitles" | "subs" | "captions" => {
@@ -906,6 +908,10 @@ fn parse_svg(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
         trim_end = v.clamp(0.0, 1.0);
     }
     let tip_glow = kv.get("tip_glow").is_some_and(|v| *v == "true" || *v == "1");
+    let morph_to = kv.get("morph_to").map(|s| (*s).to_string());
+    let morph = f32_kv(&kv, "morph", 0.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.0, 1.0);
     let mut layer = Layer::new(
         id,
         LayerKind::Svg {
@@ -918,6 +924,8 @@ fn parse_svg(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
             trim_start,
             trim_end,
             tip_glow,
+            morph_to,
+            morph,
         },
     );
     apply_common_layer_attrs(&mut layer, &kv, line)?;
@@ -979,6 +987,10 @@ fn parse_poly(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
     let svg_src = format!(
         "<svg viewBox='0 0 {dim:.1} {dim:.1}'><path d='{d}'/></svg>"
     );
+    let morph_to = kv.get("morph_to").map(|s| (*s).to_string());
+    let morph = f32_kv(&kv, "morph", 0.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.0, 1.0);
     let mut layer = Layer::new(
         id,
         LayerKind::Svg {
@@ -991,6 +1003,8 @@ fn parse_poly(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
             trim_start,
             trim_end,
             tip_glow,
+            morph_to,
+            morph,
         },
     );
     apply_common_layer_attrs(&mut layer, &kv, line)?;
@@ -1398,17 +1412,23 @@ fn parse_stack(tokens: &[String], direction: StackDir, line: usize) -> Result<La
 
 fn parse_anim(tokens: &[String], line: usize) -> Result<AnimTrack, ParseError> {
     let (pos, kv) = parse_kv(tokens);
-    let target_prop = pos.first().copied().ok_or_else(|| ParseError {
+    let first = pos.first().copied().ok_or_else(|| ParseError {
         line,
-        message: "anim requires `target.prop`".into(),
+        message: "anim requires `target.prop` or `target prop`".into(),
     })?;
-    let (target, property) = target_prop.split_once('.').ok_or_else(|| ParseError {
-        line,
-        message: format!("expected `target.prop`, got `{target_prop}`"),
-    })?;
+    let (target, property, val_start) = if let Some((t, p)) = first.split_once('.') {
+        (t, p, 1usize)
+    } else if pos.len() >= 2 {
+        (first, pos[1], 2usize)
+    } else {
+        return Err(ParseError {
+            line,
+            message: format!("expected `target.prop` or `target prop`, got `{first}`"),
+        });
+    };
 
     // Accept either `from -> to` or `from->to`.
-    let (from, to) = if let Some(arrow_tok) = pos.get(1)
+    let (from, to, after_vals) = if let Some(arrow_tok) = pos.get(val_start)
         && let Some((a, b)) = arrow_tok.split_once("->")
     {
         (
@@ -1420,17 +1440,19 @@ fn parse_anim(tokens: &[String], line: usize) -> Result<AnimTrack, ParseError> {
                 line,
                 message: format!("invalid anim to `{b}`"),
             })?,
+            val_start + 1,
         )
-    } else if pos.len() >= 4 && pos[2] == "->" {
+    } else if pos.len() >= val_start + 3 && pos[val_start + 1] == "->" {
         (
-            pos[1].parse::<f32>().map_err(|_| ParseError {
+            pos[val_start].parse::<f32>().map_err(|_| ParseError {
                 line,
-                message: format!("invalid anim from `{}`", pos[1]),
+                message: format!("invalid anim from `{}`", pos[val_start]),
             })?,
-            pos[3].parse::<f32>().map_err(|_| ParseError {
+            pos[val_start + 2].parse::<f32>().map_err(|_| ParseError {
                 line,
-                message: format!("invalid anim to `{}`", pos[3]),
+                message: format!("invalid anim to `{}`", pos[val_start + 2]),
             })?,
+            val_start + 3,
         )
     } else {
         return Err(ParseError {
@@ -1439,9 +1461,14 @@ fn parse_anim(tokens: &[String], line: usize) -> Result<AnimTrack, ParseError> {
         });
     };
 
-    let (start, end) = match kv.get("t") {
-        Some(r) => parse_range(r).map_err(|message| ParseError { line, message })?,
-        None => (0.0, 1.0),
+    let (start, end) = if let Some(r) = kv.get("t") {
+        parse_range(r).map_err(|message| ParseError { line, message })?
+    } else if let Some(r) = pos.get(after_vals)
+        && r.contains("..")
+    {
+        parse_range(r).map_err(|message| ParseError { line, message })?
+    } else {
+        (0.0, 1.0)
     };
     let easing = kv
         .get("ease")
@@ -1458,6 +1485,69 @@ fn parse_anim(tokens: &[String], line: usize) -> Result<AnimTrack, ParseError> {
         start,
         end,
         easing,
+    })
+}
+
+fn parse_react(tokens: &[String], line: usize) -> Result<AudioReactTrack, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let first = pos.first().copied().ok_or_else(|| ParseError {
+        line,
+        message: "react requires `<target> <prop> beat|bass|energy`".into(),
+    })?;
+    let (target, property, src_idx) = if let Some((t, p)) = first.split_once('.') {
+        (t, p, 1usize)
+    } else if pos.len() >= 2 {
+        (first, pos[1], 2usize)
+    } else {
+        return Err(ParseError {
+            line,
+            message: "react requires `<target> <prop> beat|bass|energy`".into(),
+        });
+    };
+    let src_raw = pos
+        .get(src_idx)
+        .copied()
+        .or_else(|| kv.get("src").copied())
+        .or_else(|| kv.get("source").copied())
+        .unwrap_or("beat");
+    let source = match src_raw.trim_start_matches('@').to_ascii_lowercase().as_str() {
+        "beat" | "onset" | "pulse" => AudioReactSource::Beat,
+        "bass" | "sub" | "low" => AudioReactSource::Bass,
+        "energy" | "rms" | "loudness" | "level" => AudioReactSource::Energy,
+        other => {
+            return Err(ParseError {
+                line,
+                message: format!("unknown react audio source `{other}` (use beat, bass, or energy)"),
+            });
+        }
+    };
+    let (def_min, def_max) = match property {
+        "zoom" | "scale" | "sx" | "sy" => (1.0, 1.15),
+        "bloom" => (0.25, 0.65),
+        "opacity" => (0.65, 1.0),
+        "rot" => (-4.0, 4.0),
+        _ => (0.0, 1.0),
+    };
+    let min = f32_kv(&kv, "min", def_min).map_err(|message| ParseError { line, message })?;
+    let max = f32_kv(&kv, "max", def_max).map_err(|message| ParseError { line, message })?;
+    let smoothing = f32_kv(&kv, "smoothing", 0.16)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.02, 2.0);
+    let (start, end) = if let Some(tr) = kv.get("t") {
+        let (s, e) = parse_range(tr).map_err(|message| ParseError { line, message })?;
+        (s, Some(e))
+    } else {
+        (0.0, None)
+    };
+    Ok(AudioReactTrack {
+        target: target.to_string(),
+        property: property.to_string(),
+        source,
+        min,
+        max,
+        smoothing,
+        start,
+        end,
     })
 }
 

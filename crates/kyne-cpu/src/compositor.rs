@@ -3,14 +3,27 @@ use crate::charts::draw_chart_layer;
 use crate::framebuffer::{FrameBuffer, blur_framebuffer};
 use crate::post::{apply_cpu_post_grade, apply_cpu_transitions};
 use crate::video::load_video_frame_rgba8;
-use kyne_audio::{AudioBuffer, mix_scene_audio_cached};
+use kyne_audio::{AudioBuffer, analyze_scene_beats_cached, mix_scene_audio_cached};
 use kyne_core::{
-    Affine2D, AudioVizStyle, BlendMode, EvaluatedLayer, Fill, FitMode, GridStyle, LayerKind,
-    LinearRgba, Rgba8, Scene, Shadow, Stroke, TextStagger, evaluate_scene,
+    Affine2D, AudioVizStyle, BlendMode, EvaluatedFrame, EvaluatedLayer, Fill, FitMode, GridStyle,
+    LayerKind, LinearRgba, Rgba8, Scene, Shadow, Stroke, TextStagger, evaluate_scene,
+    evaluate_scene_with_audio,
 };
 use kyne_vector::{
-    CoverageMask, FillRule, TextStyle, layout_text, parse_svg_source, rasterize_path,
+    CoverageMask, FillRule, TextStyle, layout_text, morph_svg_documents, parse_svg_source,
+    rasterize_path,
 };
+
+/// Evaluate a scene at time `t`, automatically applying cached beat/bass/energy audio reactions
+/// whenever `scene.reactions` is non-empty (zero overhead when empty).
+pub fn evaluate_scene_reactive(scene: &Scene, t: f32) -> EvaluatedFrame {
+    if scene.reactions.is_empty() {
+        evaluate_scene(scene, t)
+    } else {
+        let beats = analyze_scene_beats_cached(scene);
+        evaluate_scene_with_audio(scene, t, |src, ts, sm| beats.sample_source(src, ts, sm))
+    }
+}
 
 /// Render a single frame at `frame_index`, including shutter-angle temporal motion blur when enabled.
 pub fn render_frame(scene: &Scene, frame_index: u32) -> FrameBuffer {
@@ -38,14 +51,14 @@ pub fn render_frame(scene: &Scene, frame_index: u32) -> FrameBuffer {
         accum
     };
 
-    let eval_center = evaluate_scene(scene, base_t);
+    let eval_center = evaluate_scene_reactive(scene, base_t);
     apply_cpu_transitions(&mut fb, &scene.transitions, base_t);
     apply_cpu_post_grade(&mut fb, &eval_center.grade, frame_index);
     fb
 }
 
 pub fn render_frame_at_time(scene: &Scene, t: f32) -> FrameBuffer {
-    let eval = evaluate_scene(scene, t);
+    let eval = evaluate_scene_reactive(scene, t);
     let mut fb = FrameBuffer::new(scene.canvas.width, scene.canvas.height);
     fb.fill_background(&scene.canvas.background);
     let scene_audio = if eval
@@ -544,6 +557,8 @@ fn render_evaluated_layer(
             trim_start,
             trim_end,
             tip_glow,
+            morph_to,
+            morph,
         } => {
             draw_svg_layer(
                 fb,
@@ -557,6 +572,8 @@ fn render_evaluated_layer(
                 *trim_start,
                 *trim_end,
                 *tip_glow,
+                morph_to.as_deref(),
+                *morph,
                 opacity,
                 layer.blend,
             );
@@ -2096,10 +2113,20 @@ fn draw_svg_layer(
     trim_start: f32,
     trim_end: f32,
     tip_glow: bool,
+    morph_to: Option<&str>,
+    morph: f32,
     opacity: f32,
     blend: BlendMode,
 ) {
-    let doc = parse_svg_source(source, is_path_only, fill, stroke);
+    let mut doc = parse_svg_source(source, is_path_only, fill, stroke);
+    if let Some(target_src) = morph_to
+        && !target_src.trim().is_empty()
+        && morph > 1e-4
+    {
+        let target_is_path = !target_src.trim_start().starts_with('<');
+        let target_doc = parse_svg_source(target_src, target_is_path, fill, stroke);
+        doc = morph_svg_documents(&doc, &target_doc, morph);
+    }
     if doc.shapes.is_empty() || w <= 0.0 || h <= 0.0 {
         return;
     }
