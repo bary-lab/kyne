@@ -601,3 +601,43 @@ fn chaos_native_video_layer_decoding_and_compositing() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn chaos_native_mp4_aac_audio_decode_and_beat_detection() {
+    let dir = std::env::temp_dir().join("kyne_chaos_audio_v32");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. Encode a real MP4 containing rhythmic AAC-LC 48kHz audio (kicks every 0.5s = 120 BPM)
+    let src_mp4 = dir.join("beats_aac.mp4");
+    let scene = parse_scene(
+        r#"
+        canvas 160x90 @20 dur=2.5 bg=#0F172A
+        audio k1 synth=sub_hit freq=65 t=0.40 vol=-3db
+        audio k2 synth=sub_hit freq=65 t=0.90 vol=-3db
+        audio k3 synth=sub_hit freq=65 t=1.40 vol=-3db
+        audio k4 synth=sub_hit freq=65 t=1.90 vol=-3db
+        "#,
+    )
+    .unwrap();
+    let audio = mix_scene_audio(&scene);
+    let mut enc = Mp4StreamEncoder::open(&src_mp4, 160, 90, 20, Some(audio), EncoderBackend::Auto)
+        .expect("open MP4+AAC encoder");
+    for fi in 0..scene.total_frames() {
+        let fb = render_frame(&scene, fi);
+        enc.push_rgba8_frame(&fb.to_rgba8_bytes()).unwrap();
+    }
+    enc.finish().expect("finish MP4+AAC");
+
+    // 2. Decode AAC soundtrack directly out of the MP4 using zero-dep ExtAudioFile FFI!
+    let decoded = kyne_audio::AudioBuffer::load_audio(&src_mp4, kyne_audio::DEFAULT_SAMPLE_RATE)
+        .expect("native MP4 AAC audio decode");
+    let m = decoded.analyze();
+    assert!(!m.is_silent, "decoded MP4 AAC track should be audible");
+    assert!(m.duration_sec >= 2.2);
+    let (beats, bpm) = decoded.detect_beats(0.25);
+    assert!(beats.len() >= 3, "expected beats from AAC MP4: {beats:?}");
+    assert!(bpm.is_some(), "expected BPM estimate from AAC MP4");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

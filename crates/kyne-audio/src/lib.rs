@@ -116,6 +116,112 @@ impl AudioBuffer {
         out
     }
 
+    /// Detect rhythmic beat / transient onset timestamps (in seconds) and estimated BPM
+    /// using half-wave rectified spectral flux on 1024-pt Hann-windowed FFT frames (512-sample hop).
+    pub fn detect_beats(&self, min_gap_sec: f32) -> (Vec<f32>, Option<f32>) {
+        const N: usize = 1024;
+        const HOP: usize = 512;
+        let frames = self.frame_count();
+        if frames < N * 2 {
+            return (Vec::new(), None);
+        }
+        let sr = self.sample_rate.max(8000) as f32;
+        let k_lo = ((40.0 * N as f32 / sr).floor() as usize).clamp(1, N / 2 - 2);
+        let k_hi = ((4_000.0 * N as f32 / sr).ceil() as usize).clamp(k_lo + 1, N / 2);
+
+        let n_hops = (frames - N) / HOP;
+        let mut prev_mag = vec![0.0f32; N / 2];
+        let mut flux = Vec::with_capacity(n_hops);
+        let mut re = [0.0f32; N];
+        let mut im = [0.0f32; N];
+
+        for h in 0..n_hops {
+            let base = h * HOP;
+            for i in 0..N {
+                let fi = base + i;
+                let mono = 0.5 * (self.samples[fi * 2] + self.samples[fi * 2 + 1]);
+                let hann = 0.5 * (1.0 - (TAU * i as f32 / (N - 1) as f32).cos());
+                re[i] = mono * hann;
+                im[i] = 0.0;
+            }
+            radix2_fft(&mut re, &mut im);
+            let mut sum_pos = 0.0f32;
+            for k in k_lo..k_hi {
+                let mag = re[k].hypot(im[k]).ln_1p();
+                let diff = mag - prev_mag[k];
+                if diff > 0.0 {
+                    sum_pos += diff;
+                }
+                prev_mag[k] = mag;
+            }
+            flux.push(sum_pos / (k_hi - k_lo).max(1) as f32);
+        }
+
+        let min_gap = min_gap_sec.clamp(0.10, 2.0);
+        let mut beats = Vec::new();
+        let mut last_beat = -10.0f32;
+        let win = 14usize;
+        for i in 1..flux.len().saturating_sub(1) {
+            let v = flux[i];
+            if v <= flux[i - 1] || v < flux[i + 1] {
+                continue;
+            }
+            let lo = i.saturating_sub(win);
+            let hi = (i + win + 1).min(flux.len());
+            let mean = flux[lo..hi].iter().sum::<f32>() / (hi - lo).max(1) as f32;
+            if v > mean * 1.55 + 0.035 {
+                let t = (i * HOP) as f32 / sr;
+                if t - last_beat >= min_gap {
+                    beats.push((t * 1000.0).round() / 1000.0);
+                    last_beat = t;
+                }
+            }
+        }
+
+        // Estimate BPM from median inter-onset interval (folded into 60..190 BPM)
+        let bpm = if beats.len() >= 3 {
+            let mut intervals: Vec<f32> = beats
+                .windows(2)
+                .map(|w| w[1] - w[0])
+                .filter(|&d| d > 0.18 && d < 2.0)
+                .collect();
+            if !intervals.is_empty() {
+                intervals.sort_by(|a, b| a.total_cmp(b));
+                let med = intervals[intervals.len() / 2];
+                let mut est = 60.0 / med;
+                while est < 65.0 {
+                    est *= 2.0;
+                }
+                while est > 185.0 {
+                    est *= 0.5;
+                }
+                Some((est * 10.0).round() / 10.0)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        (beats, bpm)
+    }
+
+    /// Load audio from WAV, MP3, M4A, AAC, FLAC, AIFF, CAF, or MP4/MOV soundtrack into stereo `f32`.
+    pub fn load_audio(path: impl AsRef<Path>, target_sr: u32) -> Result<Self, String> {
+        let p = path.as_ref();
+        if let Ok(wav) = Self::load_wav(p, target_sr) {
+            return Ok(wav);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            load_audio_extaudiofile_macos(p, target_sr)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            load_audio_ffmpeg_fallback(p, target_sr)
+        }
+    }
+
     pub fn duration_sec(&self) -> f32 {
         self.frame_count() as f32 / self.sample_rate.max(1) as f32
     }
@@ -374,7 +480,7 @@ pub fn mix_scene_audio(scene: &Scene) -> AudioBuffer {
 
 fn render_track(track: &AudioTrack, scene_dur: f32, sr: u32, seed: u64) -> AudioBuffer {
     if let Some(ref src) = track.src
-        && let Ok(mut buf) = AudioBuffer::load_wav(src, sr)
+        && let Ok(mut buf) = AudioBuffer::load_audio(src, sr)
     {
         if let Some(dur) = track.duration {
             let keep = ((dur.max(0.0) * sr as f32).round() as usize) * 2;
@@ -681,6 +787,194 @@ pub fn mix_scene_audio_cached(scene: &Scene) -> std::sync::Arc<AudioBuffer> {
     mixed
 }
 
+#[cfg(target_os = "macos")]
+fn load_audio_extaudiofile_macos(path: &Path, target_sr: u32) -> Result<AudioBuffer, String> {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    type OSStatus = i32;
+    type CFAllocatorRef = *const c_void;
+    type CFURLRef = *const c_void;
+    type CFTypeRef = *const c_void;
+    type ExtAudioFileRef = *mut c_void;
+
+    const K_AUDIO_FORMAT_LINEAR_PCM: u32 = 0x6C70_636D; // 'lpcm'
+    const K_AUDIO_FORMAT_FLAG_IS_FLOAT: u32 = 1 << 0;
+    const K_AUDIO_FORMAT_FLAG_IS_PACKED: u32 = 1 << 3;
+    const K_EXT_AUDIO_FILE_PROP_CLIENT_DATA_FORMAT: u32 = 0x6366_6D74; // 'cfmt'
+
+    #[repr(C)]
+    struct AudioStreamBasicDescription {
+        sample_rate: f64,
+        format_id: u32,
+        format_flags: u32,
+        bytes_per_packet: u32,
+        frames_per_packet: u32,
+        bytes_per_frame: u32,
+        channels_per_frame: u32,
+        bits_per_channel: u32,
+        reserved: u32,
+    }
+
+    #[repr(C)]
+    struct AudioBufferC {
+        number_channels: u32,
+        data_byte_size: u32,
+        data: *mut c_void,
+    }
+
+    #[repr(C)]
+    struct AudioBufferList1 {
+        number_buffers: u32,
+        buffers: [AudioBufferC; 1],
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFURLCreateFromFileSystemRepresentation(
+            allocator: CFAllocatorRef,
+            buffer: *const u8,
+            buf_len: isize,
+            is_directory: u8,
+        ) -> CFURLRef;
+        fn CFRelease(cf: CFTypeRef);
+    }
+
+    #[link(name = "AudioToolbox", kind = "framework")]
+    unsafe extern "C" {
+        fn ExtAudioFileOpenURL(url: CFURLRef, out_ext_audio_file: *mut ExtAudioFileRef)
+            -> OSStatus;
+        fn ExtAudioFileSetProperty(
+            in_ext_audio_file: ExtAudioFileRef,
+            in_property_id: u32,
+            in_property_data_size: u32,
+            in_property_data: *const c_void,
+        ) -> OSStatus;
+        fn ExtAudioFileRead(
+            in_ext_audio_file: ExtAudioFileRef,
+            io_number_frames: *mut u32,
+            io_data: *mut AudioBufferList1,
+        ) -> OSStatus;
+        fn ExtAudioFileDispose(in_ext_audio_file: ExtAudioFileRef) -> OSStatus;
+    }
+
+    let path_bytes = path.as_os_str().as_encoded_bytes();
+    if path_bytes.is_empty() {
+        return Err("empty audio path".into());
+    }
+    let url = unsafe {
+        CFURLCreateFromFileSystemRepresentation(
+            ptr::null(),
+            path_bytes.as_ptr(),
+            path_bytes.len() as isize,
+            0,
+        )
+    };
+    if url.is_null() {
+        return Err(format!("invalid audio path: {}", path.display()));
+    }
+
+    let mut ext_file: ExtAudioFileRef = ptr::null_mut();
+    let st = unsafe { ExtAudioFileOpenURL(url, &mut ext_file) };
+    unsafe { CFRelease(url) };
+    if st != 0 || ext_file.is_null() {
+        return Err(format!(
+            "ExtAudioFileOpenURL failed (status={st}) for {}",
+            path.display()
+        ));
+    }
+
+    let client_fmt = AudioStreamBasicDescription {
+        sample_rate: target_sr as f64,
+        format_id: K_AUDIO_FORMAT_LINEAR_PCM,
+        format_flags: K_AUDIO_FORMAT_FLAG_IS_FLOAT | K_AUDIO_FORMAT_FLAG_IS_PACKED,
+        bytes_per_packet: 8,
+        frames_per_packet: 1,
+        bytes_per_frame: 8,
+        channels_per_frame: 2,
+        bits_per_channel: 32,
+        reserved: 0,
+    };
+    let st = unsafe {
+        ExtAudioFileSetProperty(
+            ext_file,
+            K_EXT_AUDIO_FILE_PROP_CLIENT_DATA_FORMAT,
+            std::mem::size_of::<AudioStreamBasicDescription>() as u32,
+            (&raw const client_fmt).cast(),
+        )
+    };
+    if st != 0 {
+        unsafe { ExtAudioFileDispose(ext_file) };
+        return Err(format!("ExtAudioFileSetProperty failed (status={st})"));
+    }
+
+    const CHUNK_FRAMES: usize = 4096;
+    let mut chunk = vec![0.0f32; CHUNK_FRAMES * 2];
+    let mut samples = Vec::new();
+    loop {
+        let mut n_frames = CHUNK_FRAMES as u32;
+        let mut abl = AudioBufferList1 {
+            number_buffers: 1,
+            buffers: [AudioBufferC {
+                number_channels: 2,
+                data_byte_size: (CHUNK_FRAMES * 8) as u32,
+                data: chunk.as_mut_ptr().cast(),
+            }],
+        };
+        let st = unsafe { ExtAudioFileRead(ext_file, &mut n_frames, &mut abl) };
+        if st != 0 {
+            unsafe { ExtAudioFileDispose(ext_file) };
+            return Err(format!("ExtAudioFileRead failed (status={st})"));
+        }
+        if n_frames == 0 {
+            break;
+        }
+        samples.extend_from_slice(&chunk[..(n_frames as usize) * 2]);
+        if samples.len() >= (target_sr as usize) * 2 * 600 {
+            break;
+        }
+    }
+    unsafe { ExtAudioFileDispose(ext_file) };
+    Ok(AudioBuffer {
+        sample_rate: target_sr,
+        samples,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn load_audio_ffmpeg_fallback(path: &Path, target_sr: u32) -> Result<AudioBuffer, String> {
+    let out = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-i",
+            path.to_str().unwrap_or(""),
+            "-f",
+            "f32le",
+            "-ac",
+            "2",
+            "-ar",
+            &target_sr.to_string(),
+            "-",
+        ])
+        .output()
+        .map_err(|e| format!("ffmpeg audio decode failed: {e}"))?;
+    if !out.status.success() {
+        return Err("ffmpeg returned non-zero status".into());
+    }
+    let samples: Vec<f32> = out
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    Ok(AudioBuffer {
+        sample_rate: target_sr,
+        samples,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -734,5 +1028,31 @@ mod tests {
         let wave = buf.waveform_at(0.5, 32, 1.5);
         assert_eq!(wave.len(), 32);
         assert!(wave.iter().any(|&v| v.abs() > 0.1));
+    }
+
+    #[test]
+    fn detects_beats_and_estimates_bpm() {
+        let scene = parse_scene(
+            r#"
+            canvas 640x360 @60 dur=3.0
+            audio k1 synth=sub_hit freq=60 t=0.50 vol=-3db
+            audio k2 synth=sub_hit freq=60 t=1.00 vol=-3db
+            audio k3 synth=sub_hit freq=60 t=1.50 vol=-3db
+            audio k4 synth=sub_hit freq=60 t=2.00 vol=-3db
+            audio k5 synth=sub_hit freq=60 t=2.50 vol=-3db
+            "#,
+        )
+        .unwrap();
+        let buf = mix_scene_audio(&scene);
+        let (beats, bpm) = buf.detect_beats(0.25);
+        assert!(
+            beats.len() >= 4,
+            "expected >= 4 detected kicks, got {beats:?}"
+        );
+        let bpm = bpm.expect("estimated BPM present");
+        assert!(
+            (bpm - 120.0).abs() <= 6.0,
+            "expected ~120 BPM for 0.5s kicks, got {bpm}"
+        );
     }
 }

@@ -602,3 +602,17 @@
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.03 MiB` (`1,076,816 B`)**, **`kyne` = `2.41 MiB` (`2,528,816 B`, only +752 B!)**.
   - Live Dual-Video Benchmark & Visual Audit (`v31_video_demo_sheet.png` verified via `read_file`): simultaneously decoded 1080p60 H.264 (`showcase_03_bary_cinema.mp4`) + 1080p60 HEVC (`showcase_01_product_launch_hevc.mp4`) side-by-side with rounded corners + frosted glass overlays and re-encoded 180 frames 1080p60 MP4 in **`1.63 s (110.8 fps)`** with zero FFmpeg!
 - **Next-Round Plan (`v3.2.0`)**: Native Zero-Dep Multi-Format Audio Decoding (**MP3, M4A, AAC, FLAC, AIFF, AND MP4 audio tracks** via Apple `ExtAudioFile` FFI!) + Spectral-Flux Beat / Onset Detector (`kyne-audio::detect_beats` + `kyne inspect --beats`)!
+
+---
+
+## `v3.2.0` — Native Zero-Dep Multi-Format Audio Decoding (`ExtAudioFile` MP3/M4A/AAC/MP4) & Spectral-Flux Beat Detector
+- **Changes**:
+  - Added `AudioBuffer::load_audio(path, target_sr)` in `crates/kyne-audio/src/lib.rs`: fast RIFF WAV path + zero-dependency native Apple **`AudioToolbox` (`ExtAudioFileOpenURL` / `ExtAudioFileRead`)** decoding MP3, M4A, AAC, FLAC, ALAC, AIFF, CAF, and MP4/MOV soundtracks straight into 48 kHz stereo `f32` (with non-macOS `ffmpeg` fallback).
+  - Added half-wave rectified spectral-flux **Beat / Onset Detector & BPM Estimator** (`AudioBuffer::detect_beats`) built on our zero-dep 1024-pt Radix-2 FFT.
+  - Upgraded **`kyne inspect <script.kyne|media.mp3|clip.mp4> [--beats]`** to inspect standalone media files and emit exact beat timestamps (`beats_sec`) and `estimated_bpm` JSON for AI beat-synced editing.
+  - Added unit test `detects_beats_and_estimates_bpm` + integration test `chaos_native_mp4_aac_audio_decode_and_beat_detection`.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` (**42/42 passed**), `cargo test -p kyne-cli --no-default-features` (**14/14 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.03 MiB` (`1,077,296 B`)**, **`kyne` = `2.43 MiB` (`2,545,808 B`)**.
+  - Live `kyne inspect examples/out/showcase_04_vertical_short.mp4 --beats`: natively probed `1080×1920 @60fps`, decoded AAC soundtrack (`rms=-17.38 dBFS`, `peak=-4.06 dBFS`), and recovered 17 exact beat onsets matching our synth drops.
+- **Next-Round Plan (`v3.3.0`)**: **Flexbox / Auto-Layout Stack Containers (`row` & `col`)** with `gap`, `pad`, `align=start|center|end`, and nested bottom-up layout resolution — eliminating manual pixel coordinate math for both human designers and AI agents!

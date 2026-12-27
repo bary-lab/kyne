@@ -49,7 +49,7 @@ USAGE:
   {bin_name} diff <a.png|a.kyne> <b.png|b.kyne> [--frame N] [-o diff.png]
   {bin_name} bench <script.kyne> [--frames N] [--cpu] [--json]
   {bin_name} mcp                                        Start Slim 5-tool MCP stdio server (< 1,000 tokens)
-  {bin_name} inspect <script.kyne>
+  {bin_name} inspect <script.kyne|media.mp3|clip.mp4> [--beats]
   {bin_name} spec                                       Print compact (< 1,000 token) Kyne-Pipe DSL spec
   {bin_name} --version | --help",
         env!("CARGO_PKG_VERSION")
@@ -115,7 +115,50 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
 }
 
 fn cmd_inspect(args: &[String]) -> Result<(), String> {
-    let input = args.first().ok_or("inspect requires <script.kyne>")?;
+    let input = args.first().ok_or("inspect requires <script.kyne|media>")?;
+    let want_beats = args.iter().any(|a| a == "--beats");
+    let ext = Path::new(input)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        ext.as_str(),
+        "mp3" | "m4a" | "aac" | "wav" | "flac" | "aiff" | "mp4" | "mov"
+    ) && Path::new(input).exists()
+    {
+        let video = probe_video_info(input);
+        let audio = kyne_audio::AudioBuffer::load_audio(input, kyne_audio::DEFAULT_SAMPLE_RATE).ok();
+        let metrics = audio.as_ref().map(|a| a.analyze());
+        let beats = if want_beats {
+            audio.as_ref().map(|a| a.detect_beats(0.22))
+        } else {
+            None
+        };
+        let summary = serde_json::json!({
+            "media": input,
+            "video": video.map(|v| serde_json::json!({
+                "width": v.width,
+                "height": v.height,
+                "fps": v.fps,
+                "duration_sec": v.duration_sec,
+            })),
+            "audio": metrics.map(|m| serde_json::json!({
+                "duration_sec": m.duration_sec,
+                "rms_dbfs": m.rms_dbfs,
+                "peak_dbfs": m.peak_dbfs,
+                "is_silent": m.is_silent,
+            })),
+            "beats_sec": beats.as_ref().map(|(b, _)| b),
+            "estimated_bpm": beats.as_ref().and_then(|(_, bpm)| *bpm),
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).unwrap_or_default()
+        );
+        return Ok(());
+    }
+
     let scene = load_scene_arg(input)?;
     let mut seqs = Vec::new();
     let mut videos = Vec::new();
@@ -135,7 +178,13 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
             }));
         }
     }
-    let summary = serde_json::json!({
+    let beats = if want_beats {
+        let mix = mix_scene_audio(&scene);
+        Some(mix.detect_beats(0.22))
+    } else {
+        None
+    };
+    let mut summary = serde_json::json!({
         "width": scene.canvas.width,
         "height": scene.canvas.height,
         "fps": scene.canvas.fps,
@@ -150,6 +199,10 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
         "gpu_compiled": cfg!(feature = "gpu"),
         "encoders": available_encoders(),
     });
+    if let Some((b, bpm)) = beats {
+        summary["beats_sec"] = serde_json::json!(b);
+        summary["estimated_bpm"] = serde_json::json!(bpm);
+    }
     println!(
         "{}",
         serde_json::to_string_pretty(&summary).unwrap_or_default()
