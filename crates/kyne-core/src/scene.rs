@@ -110,6 +110,7 @@ impl Scene {
                 }
                 LayerKind::Rect { w, h, .. }
                 | LayerKind::Svg { w, h, .. }
+                | LayerKind::Lottie { w, h, .. }
                 | LayerKind::Image { w, h, .. }
                 | LayerKind::Sequence { w, h, .. }
                 | LayerKind::Video { w, h, .. }
@@ -427,6 +428,10 @@ pub struct GradeConfig {
     pub bloom_anamorphic: f32,
     #[serde(default)]
     pub letterbox: f32,
+    #[serde(default)]
+    pub lut: Option<String>,
+    #[serde(default = "default_one")]
+    pub lut_strength: f32,
 }
 
 fn default_one() -> f32 {
@@ -452,6 +457,8 @@ impl Default for GradeConfig {
             bloom_threshold: 0.78,
             bloom_anamorphic: 1.0,
             letterbox: 0.0,
+            lut: None,
+            lut_strength: 1.0,
         }
     }
 }
@@ -694,6 +701,15 @@ pub enum LayerKind {
         morph_to: Option<String>,
         #[serde(default)]
         morph: f32,
+    },
+    Lottie {
+        src: String,
+        w: f32,
+        h: f32,
+        #[serde(default = "default_true")]
+        loop_anim: bool,
+        #[serde(default = "default_one")]
+        speed: f32,
     },
     Image {
         src: String,

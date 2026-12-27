@@ -1,4 +1,4 @@
-# kyne `v4.3`
+# kyne `v4.4`
 
 [![CI](https://github.com/bary-lab/kyne/actions/workflows/ci.yml/badge.svg)](https://github.com/bary-lab/kyne/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/bary-lab/kyne)](https://github.com/bary-lab/kyne/releases/latest)
@@ -7,9 +7,9 @@
 **AI-Native Headless GPU Programmatic Video & Motion Graphics Engine — Written in Pure Rust.**
 
 > **One binary. Zero Chromium. Zero Node. Zero Python. Zero FFmpeg required.**  
-> **`1.14 MiB` CPU Lite (`51.6 fps`) · `2.52 MiB` Metal/Vulkan/DX12 GPU (`220.6 fps`) · True SVG Vector Path Morphing · Auto `@beat`/`@bass`/`@energy` Audio Reactions · Pure-Rust 24-Bit+Alpha APNG · Native `.srt`/`.vtt`/Whisper Captions · True 180° Shutter Motion Blur · 3-OS Prebuilt Releases · ProRes 4444 Alpha `.mov` (`266 fps`) · Flexbox · Track Mattes · 2.5D Tilt · Embedded `kyne studio` · `< 1,000`-token DSL & Slim 5-Tool MCP**
+> **`1.17 MiB` CPU Lite (`51.6 fps`) · `2.56 MiB` Metal/Vulkan/DX12 GPU (`220.6 fps`) · Pure-Rust Lottie JSON (`ty:4` Keyframes) · 3D `.cube` Cinema LUTs (`kodak` / `teal-orange` / `fuji` / `noir`) · Native `--contact-sheet 3x2` Storyboard · True SVG Morphing · Auto `@beat`/`@bass`/`@energy` Sync · 24-Bit+Alpha APNG · Native `.srt`/`.vtt`/Whisper Captions · 180° Shutter Motion Blur · 1-Line Verified Installers · ProRes 4444 Alpha `.mov` (`266 fps`) · `< 1,000`-token DSL & Slim 5-Tool MCP**
 
-English | [简体中文](./README_ZH.md) · [Benchmark Report](./BENCHMARK_REPORT.md) · [Competitor Analysis](./COMPETITOR_ANALYSIS.md) · [51-Release Iteration Log](./ITERATION_LOG.md)
+English | [简体中文](./README_ZH.md) · [Benchmark Report](./BENCHMARK_REPORT.md) · [Competitor Analysis](./COMPETITOR_ANALYSIS.md) · [52-Release Iteration Log](./ITERATION_LOG.md)
 
 ![Kyne vs Legacy & Browser Stacks — Apple M5 Same-Machine Benchmarks](./docs/assets/ab_benchmark_charts.png)
 
@@ -49,9 +49,9 @@ Measured live on Apple M5 (10-core CPU / 10-core Metal GPU, 24 GB RAM), warmed m
 
 ---
 
-## Eight Commercial-Grade 60fps Flagship Showcases
+## Nine Commercial-Grade 60fps Flagship Showcases
 
-All eight 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval` (including WCAG 2.1 contrast) with **0 issues** and render full H.264 / HEVC + AAC MP4 faster than real-time (`60.6–191.8 fps`):
+All nine 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval` (including WCAG 2.1 contrast) with **0 issues** and render full H.264 / HEVC + AAC MP4 faster than real-time (`60.6–191.8 fps`):
 
 ### 1. Apple / Linear Product Launch Film — `160.7 fps` HEVC (`2.24 s` · `6.2 MB`) / `155.0 fps` H.264
 > 3 acts · 5 VisionOS frosted-glass cards with top-edge specular rim bevels · SVG marks · precomputed bokeh particles · zoom-blur transitions · ACES + quarter-res HDR bloom · 8-track procedural sound design ([`examples/showcase_01_product_launch.kyne`](./examples/showcase_01_product_launch.kyne))
@@ -93,13 +93,20 @@ All eight 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval`
 
 ![Showcase 08: SVG Vector Path Morphing & Automatic Audio Beat Sync Contact Sheet](./docs/assets/showcase_08_final.png)
 
+### 9. Pure-Rust Lottie JSON + 3D Cinema `.cube` LUT + Native `--contact-sheet 3x2` (`v4.4` Showcase)
+> Zero-dependency Bodymovin Lottie JSON importer (`lottie "assets/pulse_loader.lottie.json"` — `ty:4` shapes, Bezier `sh`, `rc`, `el`, `sr` polystars, parent null rigging, and cubic-Bézier `o`/`i` keyframe handles) · 17³ tetrahedral 3D Cinema LUT (`grade aces lut=teal-orange lut_strength=0.82`, plus `kodak`, `fuji`, `noir`, or any Adobe `.cube` file across both GPU WGSL and CPU) · beat-reactive frosted-glass telemetry cards & live FFT · storyboard contact sheet below rendered in `721 ms` with 1 native CLI flag (`kyne render ... --contact-sheet 3x2`) ([`examples/09_lottie_cinema_lut_reel.kyne`](./examples/09_lottie_cinema_lut_reel.kyne) · [`examples/assets/pulse_loader.lottie.json`](./examples/assets/pulse_loader.lottie.json))
+
+![Showcase 09: Lottie JSON Vector Animation + Teal-Orange 3D Cinema LUT Storyboard](./docs/assets/showcase_09_final.png)
+
 ---
 
-## Core Capabilities (`v4.3`)
+## Core Capabilities (`v4.4`)
 
 | Subsystem | Implementation Highlights |
 |---|---|
-| **Two Extreme Tiers** | `kyne-lite` (`1.14 MiB`, pure CPU zero-GPU w/ L1-cached exact sRGB LUTs — `51.6 fps`) & `kyne` (`2.52 MiB`, unified `wgpu 30` Metal / Vulkan / DX12 compute shaders w/ Lavapipe/WARP fallback — `220.6 fps` end-to-end / `233.8 fps` pure GPU) |
+| **Two Extreme Tiers** | `kyne-lite` (`1.17 MiB`, pure CPU zero-GPU w/ L1-cached exact sRGB LUTs — `51.6 fps`) & `kyne` (`2.56 MiB`, unified `wgpu 30` Metal / Vulkan / DX12 compute shaders w/ Lavapipe/WARP fallback — `220.6 fps` end-to-end / `233.8 fps` pure GPU) |
+| **Lottie JSON & 3D `.cube` LUTs** | **Zero-dependency Lottie (Bodymovin) JSON Importer (`lottie "anim.json"`)** supporting `ty:4` vector shape layers (`sh`/`rc`/`el`/`sr`/`fl`/`st`), parent nulls, and cubic-Bézier `o`/`i` keyframes on CPU & GPU; **Adobe `.cube` 3D LUT Parser + Tetrahedral Interpolation** + 4 cinema presets (`kodak`, `teal-orange`, `fuji`, `noir`) in WGSL & CPU (`< 1/255` parity) |
+| **Native Storyboard & Installers** | **1-Command Storyboard Contact Sheet (`kyne render script.kyne --contact-sheet 3x2 -o preview.png`)** with crisp per-tile `F0030 0.50s` mono badges (zero Python); **1-Line SHA-256 Verified Installers** (`install.sh` for macOS arm64 / Linux x86_64, `install.ps1` for Windows x86_64) |
 | **SVG Morphing & Beat-Sync** | **True Cubic-Bézier SVG Path Morphing (`morph_to`, `morph=0..1`)** with uniform De Casteljau subdivision & optimal closed-loop winding alignment; **Spectral-Flux Beat/BPM Analyzer (`kyne analyze`)** + zero-keyframe **`react <id> <prop> @beat\|@bass\|@energy`** modulation for camera zoom, bloom, scale, and morph |
 | **Native Subtitles & AI Shorts** | Zero-dependency `.srt` (SubRip), `.vtt` (WebVTT + inline word timestamps), and Whisper JSON parser (`subtitles "f.srt" style=pill\|karaoke\|cinema\|boxed`) synthesizing bilingual CJK + Latin word-level active highlight pill captions with broadcast-safe contrast & spring pop-in |
 | **Native Video & Audio Ingest** | Zero-FFmpeg hardware H.264/HEVC/ProRes video decoding (`video` directive via Apple `AVFoundation` `AVAssetReader` — `110.8 fps` dual 1080p60 stream!) + native MP3/M4A/AAC/FLAC/MP4 soundtrack decoding (`ExtAudioFile`) + beat/BPM onset analysis (`kyne analyze`) |
@@ -112,42 +119,44 @@ All eight 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval`
 
 ## Quick Start
 
-### 1. Install Prebuilt Binaries (macOS · Linux · Windows)
+### 1. One-Command Verified Install (macOS · Linux · Windows)
 
-Download prebuilt `kyne` (GPU) or `kyne-lite` (ultra-light CPU) archives plus `SHA256SUMS.txt` from [GitHub Releases](https://github.com/bary-lab/kyne/releases/latest):
+Automatically detects OS/arch, verifies `SHA256SUMS.txt` checksums from [GitHub Releases](https://github.com/bary-lab/kyne/releases/latest), and installs to `~/.local/bin`:
 
 ```bash
-# macOS (Apple Silicon arm64) — GPU tier (`kyne`) or CPU tier (`kyne-lite`)
-curl -fL https://github.com/bary-lab/kyne/releases/download/v4.3.0/kyne-v4.3.0-macos-arm64.tar.gz | tar -xz
-./kyne-v4.3.0-macos-arm64/kyne --version
+# macOS (Apple Silicon arm64) & Linux (x86_64) — GPU tier (`kyne`)
+curl -fsSL https://raw.githubusercontent.com/bary-lab/kyne/main/install.sh | sh
 
-# Linux (x86_64) — GPU tier (Vulkan/Lavapipe) or zero-GPU `kyne-lite`
-curl -fL https://github.com/bary-lab/kyne/releases/download/v4.3.0/kyne-v4.3.0-linux-x86_64.tar.gz | tar -xz
-./kyne-v4.3.0-linux-x86_64/kyne --version
+# Zero-GPU ultra-light CPU tier (`kyne-lite`, 1.17 MiB)
+curl -fsSL https://raw.githubusercontent.com/bary-lab/kyne/main/install.sh | sh -s -- --lite
+```
 
-# Windows (x86_64 PowerShell)
-# Invoke-WebRequest https://github.com/bary-lab/kyne/releases/download/v4.3.0/kyne-v4.3.0-windows-x86_64.zip -OutFile kyne.zip
-# Expand-Archive kyne.zip -DestinationPath .
+```powershell
+# Windows (x86_64 PowerShell) — GPU tier (`kyne.exe`)
+irm https://raw.githubusercontent.com/bary-lab/kyne/main/install.ps1 | iex
+
+# Windows — Zero-GPU ultra-light CPU tier (`kyne-lite.exe`)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/bary-lab/kyne/main/install.ps1))) -Lite
 ```
 
 ### 2. Or Build Both Tiers from Source (`release-lite`)
 
 ```bash
-# Ultra-light zero-GPU CPU tier (1.14 MiB)
+# Ultra-light zero-GPU CPU tier (1.17 MiB)
 cargo build --profile release-lite -p kyne-cli --no-default-features --bin kyne-lite
 
-# Full wgpu (Metal / Vulkan / DX12) GPU tier (2.52 MiB)
+# Full wgpu (Metal / Vulkan / DX12) GPU tier (2.56 MiB)
 cargo build --profile release-lite -p kyne-cli --bin kyne
 ```
 
-### 3. Evaluate, Preview, Render (H.264 / HEVC / GIF / Reframe), Diff & Benchmark
+### 3. Evaluate, Storyboard Contact Sheet, Render (H.264 / HEVC / APNG / GIF), Diff & Benchmark
 
 ```bash
 # Deterministic 6-axis QC (including WCAG 2.1 contrast) + automatic repair
-./target/release-lite/kyne eval examples/showcase_04_vertical_short.kyne --autofix
+./target/release-lite/kyne eval examples/09_lottie_cinema_lut_reel.kyne --autofix
 
-# Export a 6-frame visual Contact Sheet PNG (in ~180–300 ms!)
-./target/release-lite/kyne preview examples/showcase_05_tech_architecture.kyne -o sheet.png --cols 3 --rows 2
+# Export a labeled 3x2 Storyboard Contact Sheet PNG in 1 CLI invocation (~720 ms!)
+./target/release-lite/kyne render examples/09_lottie_cinema_lut_reel.kyne --contact-sheet 3x2 -o storyboard.png
 
 # Render FastStart H.264 or 35%-smaller native HEVC/H.265 + AAC MP4 (zero FFmpeg needed!)
 ./target/release-lite/kyne render examples/showcase_01_product_launch.kyne --codec hevc -o launch_hevc.mp4
@@ -215,14 +224,14 @@ crates/
 ├── kyne-cpu      # Linear HDR CPU compositor, mesh/grid/karaoke/audio_viz, quarter-res glass/bloom, charts, WCAG eval --autofix
 ├── kyne-gpu      # Optional wgpu 30 compute compositor (Metal/Vulkan/DX12), tight scissor, triple-buffered NV12 pack
 ├── kyne-encode   # Pure-Rust FastStart ISO-BMFF MP4 (H.264/HEVC) + pure-Rust GIF89a + Apple VT/AT FFI + FFmpeg fallback
-└── kyne-cli      # Dual binaries (`kyne` & `kyne-lite`), Slim 5-tool MCP server, `analyze`, `bench`, RGB-SSIM `diff`, 28-test chaos suite
+└── kyne-cli      # Dual binaries (`kyne` & `kyne-lite`), Slim 5-tool MCP server, `analyze`, `--contact-sheet`, `bench`, `diff`, 32-test chaos suite
 ```
 
 ## Verification & Quality Gates
 
 ```bash
 # Launch zero-Chromium live hot-reload interactive timeline UI (http://127.0.0.1:4173)
-./target/release-lite/kyne studio examples/showcase_06_video_composite_3d.kyne
+./target/release-lite/kyne studio examples/09_lottie_cinema_lut_reel.kyne
 
 # Export transparent 24-bit+Alpha APNG (zero FFmpeg, works on macOS/Linux/Windows!)
 ./target/release-lite/kyne render overlay.kyne --format apng -o overlay.apng
@@ -230,10 +239,10 @@ crates/
 # Analyze musical beats, BPM & spectral energy on any audio file or .kyne scene
 ./target/release-lite/kyne analyze examples/08_svg_morph_beat_sync.kyne --json
 
-# Full workspace unit + 28 cross-platform chaos/morph/beat/APNG/subtitles/shutter/studio/MCP tests (70/70)
+# Full workspace unit + 32 cross-platform chaos/Lottie/LUT/morph/beat/APNG/subtitles/shutter/studio/MCP tests (77/77)
 RUSTFLAGS="-D warnings" cargo test --workspace
 
-# Zero-GPU `kyne-lite` tier tests (29/29)
+# Zero-GPU `kyne-lite` tier tests (33/33)
 RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features
 
 # Zero-warning strict Clippy across all targets (GPU & Lite)

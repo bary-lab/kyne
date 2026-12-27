@@ -1,5 +1,8 @@
 use crate::framebuffer::{FrameBuffer, blur_framebuffer};
-use kyne_core::{GradeConfig, LinearRgba, ToneMap, Transition, TransitionKind, linear_to_srgb, srgb_to_linear};
+use kyne_core::{
+    GradeConfig, LinearRgba, ToneMap, Transition, TransitionKind, linear_to_srgb, load_cached_lut,
+    srgb_to_linear,
+};
 
 /// Apply cinema post-processing (bloom, chromatic aberration, color grade, ACES/AgX,
 /// vignette, perceptual grain, letterbox) on CPU so `kyne-lite` matches `kyne` GPU quality.
@@ -95,6 +98,12 @@ pub fn apply_cpu_post_grade(fb: &mut FrameBuffer, g: &GradeConfig, frame_index: 
         }
     }
 
+    let active_lut = if g.lut_strength > 1e-4 {
+        g.lut.as_deref().and_then(load_cached_lut)
+    } else {
+        None
+    };
+
     let need_grade = g.tone_map != ToneMap::None
         || (g.exposure - 1.0).abs() > 1e-4
         || (g.contrast - 1.0).abs() > 1e-4
@@ -103,7 +112,8 @@ pub fn apply_cpu_post_grade(fb: &mut FrameBuffer, g: &GradeConfig, frame_index: 
         || g.tint.abs() > 1e-4
         || g.vignette > 1e-4
         || g.grain > 1e-4
-        || g.letterbox > 1.0;
+        || g.letterbox > 1.0
+        || active_lut.is_some();
 
     if !need_grade {
         return;
@@ -176,12 +186,24 @@ pub fn apply_cpu_post_grade(fb: &mut FrameBuffer, g: &GradeConfig, frame_index: 
                 b *= vig;
             }
 
-            // Perceptual sRGB film grain (smooth analog texture without harsh dark-shadow snow!)
-            if g.grain > 1e-4 {
-                let n = (hash_noise(x as u32, y as u32, frame_index) - 0.5) * g.grain;
-                let sr = (linear_to_srgb(r) + n).clamp(0.0, 1.0);
-                let sg = (linear_to_srgb(g_ch) + n).clamp(0.0, 1.0);
-                let sb = (linear_to_srgb(b) + n).clamp(0.0, 1.0);
+            // 3D Cinema LUT (Adobe .cube or preset) + perceptual sRGB film grain (matches GPU!)
+            if active_lut.is_some() || g.grain > 1e-4 {
+                let mut sr = linear_to_srgb(r);
+                let mut sg = linear_to_srgb(g_ch);
+                let mut sb = linear_to_srgb(b);
+                if let Some(ref lut) = active_lut {
+                    let s = g.lut_strength.clamp(0.0, 1.0);
+                    let graded = lut.sample_tetrahedral(sr, sg, sb);
+                    sr = (sr + (graded[0] - sr) * s).clamp(0.0, 1.0);
+                    sg = (sg + (graded[1] - sg) * s).clamp(0.0, 1.0);
+                    sb = (sb + (graded[2] - sb) * s).clamp(0.0, 1.0);
+                }
+                if g.grain > 1e-4 {
+                    let n = (hash_noise(x as u32, y as u32, frame_index) - 0.5) * g.grain;
+                    sr = (sr + n).clamp(0.0, 1.0);
+                    sg = (sg + n).clamp(0.0, 1.0);
+                    sb = (sb + n).clamp(0.0, 1.0);
+                }
                 r = srgb_to_linear(sr);
                 g_ch = srgb_to_linear(sg);
                 b = srgb_to_linear(sb);

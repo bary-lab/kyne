@@ -246,6 +246,69 @@ fn sample_overlay_bilinear(base_off: u32, sw: u32, sh: u32, uv: vec2<f32>) -> ve
     return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
 }
 
+fn sample_lut_entry(base_u32: u32, n: u32, r: u32, g: u32, b: u32) -> vec3<f32> {
+    let idx = (b * n + g) * n + r;
+    let p = overlay_rgba[base_u32 + idx];
+    let rf = f32(p & 0x3FFu) * (1.0 / 1023.0);
+    let gf = f32((p >> 10u) & 0x3FFu) * (1.0 / 1023.0);
+    let bf = f32((p >> 20u) & 0x3FFu) * (1.0 / 1023.0);
+    return vec3<f32>(rf, gf, bf);
+}
+
+fn sample_lut_tetrahedral(
+    base_u32: u32,
+    n: u32,
+    dmin: vec3<f32>,
+    dmax: vec3<f32>,
+    rgb: vec3<f32>,
+) -> vec3<f32> {
+    let span = max(dmax - dmin, vec3<f32>(1e-5));
+    let norm = clamp((rgb - dmin) / span, vec3<f32>(0.0), vec3<f32>(1.0));
+    let coord = norm * f32(n - 1u);
+    let i0 = vec3<u32>(
+        min(u32(floor(coord.r)), n - 1u),
+        min(u32(floor(coord.g)), n - 1u),
+        min(u32(floor(coord.b)), n - 1u),
+    );
+    let i1 = vec3<u32>(
+        min(i0.r + 1u, n - 1u),
+        min(i0.g + 1u, n - 1u),
+        min(i0.b + 1u, n - 1u),
+    );
+    let f = coord - vec3<f32>(f32(i0.r), f32(i0.g), f32(i0.b));
+    let c000 = sample_lut_entry(base_u32, n, i0.r, i0.g, i0.b);
+    let c111 = sample_lut_entry(base_u32, n, i1.r, i1.g, i1.b);
+    if (f.r >= f.g) {
+        if (f.g >= f.b) {
+            let c100 = sample_lut_entry(base_u32, n, i1.r, i0.g, i0.b);
+            let c110 = sample_lut_entry(base_u32, n, i1.r, i1.g, i0.b);
+            return c000 + f.r * (c100 - c000) + f.g * (c110 - c100) + f.b * (c111 - c110);
+        } else if (f.r >= f.b) {
+            let c100 = sample_lut_entry(base_u32, n, i1.r, i0.g, i0.b);
+            let c101 = sample_lut_entry(base_u32, n, i1.r, i0.g, i1.b);
+            return c000 + f.r * (c100 - c000) + f.b * (c101 - c100) + f.g * (c111 - c101);
+        } else {
+            let c001 = sample_lut_entry(base_u32, n, i0.r, i0.g, i1.b);
+            let c101 = sample_lut_entry(base_u32, n, i1.r, i0.g, i1.b);
+            return c000 + f.b * (c001 - c000) + f.r * (c101 - c001) + f.g * (c111 - c101);
+        }
+    } else {
+        if (f.b > f.g) {
+            let c001 = sample_lut_entry(base_u32, n, i0.r, i0.g, i1.b);
+            let c011 = sample_lut_entry(base_u32, n, i0.r, i1.g, i1.b);
+            return c000 + f.b * (c001 - c000) + f.g * (c011 - c001) + f.r * (c111 - c011);
+        } else if (f.b > f.r) {
+            let c010 = sample_lut_entry(base_u32, n, i0.r, i1.g, i0.b);
+            let c011 = sample_lut_entry(base_u32, n, i0.r, i1.g, i1.b);
+            return c000 + f.g * (c010 - c000) + f.b * (c011 - c010) + f.r * (c111 - c011);
+        } else {
+            let c010 = sample_lut_entry(base_u32, n, i0.r, i1.g, i0.b);
+            let c110 = sample_lut_entry(base_u32, n, i1.r, i1.g, i0.b);
+            return c000 + f.g * (c010 - c000) + f.r * (c110 - c010) + f.b * (c111 - c110);
+        }
+    }
+}
+
 @compute @workgroup_size(16, 16, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Mode 27: Pack 4x2 sRGB blocks from fb_b -> contiguous BT.709 NV12 bytes inside out_rgba8!
@@ -722,8 +785,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
         }
 
-        // Convert linear -> perceptual sRGB, then apply perceptual film grain + anti-banding dither!
+        // Convert linear -> perceptual sRGB, apply 3D Cinema LUT (if active), then film grain + dither!
         var srgb = vec3<f32>(lin_to_srgb(col.r), lin_to_srgb(col.g), lin_to_srgb(col.b));
+        if (!in_bar && u.geom0.y >= 2.0 && u.geom0.z > 1e-4) {
+            let graded = sample_lut_tetrahedral(
+                u32(u.geom0.x),
+                u32(u.geom0.y),
+                u.inv0.xyz,
+                u.inv1.xyz,
+                srgb,
+            );
+            srgb = clamp(mix(srgb, graded, u.geom0.z), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
         if (!in_bar) {
             let n1 = hash21(vec2<f32>(f32(gid.x), f32(gid.y)) + vec2<f32>(u.grade2.z * 73.1, u.grade2.z * 19.7));
             let n2 = hash21(vec2<f32>(f32(gid.x) + 17.0, f32(gid.y) + 31.0) + vec2<f32>(u.grade2.z * 41.3, u.grade2.z * 89.1));

@@ -5,7 +5,7 @@ Line-based declarative video script (or equivalent JSON Scene). `#` comments; `l
 ## Global
 - `canvas WxH @FPS dur=SEC [bg=FILL] [shutter=0..360] [samples=1..16]`
 - `preset apple-dark|apple-light|linear|editorial|cinema`
-- `grade [aces|agx|none] [exp=1.0] [contrast=1.0] [sat=1.0] [temp=0] [tint=0] [vig=0] [grain=0] [chroma=0] [bloom=INT:THRESH:ANAM] [letterbox=2.39]`
+- `grade [aces|agx|none] [exp=1.0] [contrast=1.0] [sat=1.0] [temp=0] [tint=0] [vig=0] [grain=0] [chroma=0] [bloom=INT:THRESH:ANAM] [letterbox=2.39] [lut=kodak|teal-orange|fuji|noir|"f.cube"] [lut_strength=1.0]`
 - `cam [x=0] [y=0] [zoom=1.0] [rot=0] [shake=0]`
 
 ## Common Layer Props
@@ -20,6 +20,7 @@ STROKE: `#HEX:WIDTH`.
 - `line ID x=X1 y=Y1 x2=X2 y2=Y2 stroke=STROKE`
 - `text ID "UTF-8/CJK" size=PX [weight=100..900] [fill=FILL] [align=left|center|right] [tracking=PX] [lh=1.25] [max_w=PX] [mono=true] [tabular=true] [reveal=0..1] [stagger=char|word|mask] [karaoke=0..1] [highlight=FILL] [glow=R:#HEX]`
 - `svg ID path="M..."|src="<svg>..." w=PX h=PX [fill=FILL] [stroke=STROKE] [trim=S..E] [tip_glow=true] [morph_to="M..."] [morph=0..1]`
+- `lottie [ID] "anim.json" w=PX h=PX [loop=true] [speed=1]`
 - `poly ID sides=6 r=PX [inner_r=PX] [fill=FILL] [stroke=STROKE] [trim=S..E] [tip_glow=true]`
 - `image ID src="file.png" w=PX h=PX [r=0] [fit=cover|contain|stretch]`
 - `seq ID dir="bary_frames" [fps=30] [loop=true] [speed=1] w=PX h=PX [r=0] [fit=cover|contain]`

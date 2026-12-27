@@ -790,3 +790,29 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace --quiet`: **70/70 passed** (`+7` new tests: De Casteljau SVG morphing unit + CPU/GPU integration, beat envelope unit + `kyne analyze` & `react` CPU/GPU integration, 24-bit+Alpha APNG unit + CLI round-trip, and Showcase 08 CPU/GPU E2E).
   - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features --quiet`: **29/29 passed** (`+4`).
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.14 MiB` (`1,194,288 B`)** (`<= 1.20 MiB` budget), **`kyne` = `2.52 MiB` (`2,646,368 B`)** (`<= 2.65 MiB` budget).
+
+
+---
+
+## `v4.4.0` — Pure-Rust Lottie JSON Importer, 3D `.cube` Cinema LUTs, Native `--contact-sheet` CLI, Verified 1-Line Installers & Flagship Showcase 09
+- **Changes**:
+  - **Pure-Rust Lottie JSON Subset Importer (`lottie "anim.json"`)**:
+    - Added zero-new-dependency Bodymovin/Lottie JSON parser & frame evaluator (`crates/kyne-core/src/lottie.rs`) supporting shape layers (`ty: 4`), null parent rigs (`ty: 3` with cycle-guarded `ind`/`parent` chaining), nested groups (`gr`), group transforms (`tr`), Bezier paths (`sh`, static & keyframed), rounded rectangles (`rc`), ellipses (`el`), polystars/polygons (`sr`), solid fills (`fl`), strokes (`st`), and keyframed transforms (`ks.p`/`s`/`r`/`o`/`a`) with cubic-Bézier (`o`/`i`) easing handles & hold keyframes.
+    - Added `LayerKind::Lottie` & `lottie` DSL directive across `kyne-core`, `kyne-cpu` (`draw_lottie_layer` rasterizing cleanly through `kyne-vector`), and `kyne-gpu` (60fps quantized tight-bbox cached overlay pass).
+  - **3D `.cube` Cinema LUT Color Grading (`grade lut=kodak|teal-orange|fuji|noir|"path.cube"`)**:
+    - Added zero-new-dependency Adobe `.cube` 3D LUT parser (`LUT_3D_SIZE`, `DOMAIN_MIN`, `DOMAIN_MAX`), exact 6-tetrahedron barycentric interpolation, and 4 built-in 17³ procedural cinema presets (`kodak`, `teal-orange`, `fuji`, `noir`) in `crates/kyne-core/src/lut.rs`.
+    - Wired identical tetrahedral 3D LUT grading into BOTH `crates/kyne-cpu/src/post.rs` and `crates/kyne-gpu/src/shader.wgsl` (`mode == 11u`, packing 10-bit RGB per `u32` via existing `overlay_buf` chunks — zero extra storage bindings, zero VRAM when unused, `< 1/255` CPU/GPU parity).
+  - **Native CLI Storyboard Contact Sheet (`--contact-sheet <CxR>`)**:
+    - Added `build_storyboard_sheet` in `crates/kyne-cpu/src/compositor.rs` rendering evenly spaced multi-frame contact sheets with sleek dark translucent mono-font frame/timecode badges (`F0030 0.50s`).
+    - Wired `--contact-sheet 3x2` (and optional `--tile-w`) directly into `kyne render` (`crates/kyne-cli/src/lib.rs`) for both `kyne` GPU and `kyne-lite` CPU with zero Python needed.
+  - **One-Command SHA-256 Verified Installers**:
+    - Added POSIX [`install.sh`](./install.sh) (`macos-arm64` / `linux-x86_64`, supports `--lite`, `--version`, `--dir` / `KYNE_INSTALL_DIR`, verifies `SHA256SUMS.txt`, validated with `sh -n install.sh`) and Windows PowerShell [`install.ps1`](./install.ps1) (`windows-x86_64`, supports `-Lite`, `-Version`, `-InstallDir`, verifies `Get-FileHash -Algorithm SHA256`).
+  - **Flagship Showcase 09**:
+    - Authored [`examples/assets/pulse_loader.lottie.json`](./examples/assets/pulse_loader.lottie.json) (4-layer keyframed Lottie animation with `PolystarCore`, parent-null `OrbitSatellites`, morphing cubic-Bézier `MorphingBezierPetal`, and `DiamondFrame`) and [`examples/09_lottie_cinema_lut_reel.kyne`](./examples/09_lottie_cinema_lut_reel.kyne) (`grade aces lut=teal-orange lut_strength=0.82` + 180° shutter + beat-reactive glass cards + live FFT).
+    - Verified `kyne eval examples/09_lottie_cinema_lut_reel.kyne` passes with **0 issues** and rendered [`docs/assets/showcase_09_final.png`](./docs/assets/showcase_09_final.png) directly via `kyne render ... --contact-sheet 3x2` (`721 ms` on Apple M5 GPU, visually audited via `read_file`).
+  - **Version & Docs**: bumped workspace `4.3.0` → **`4.4.0`**, updated [`README.md`](./README.md) and [`README_ZH.md`](./README_ZH.md) with 1-line `curl`/`irm` installer snippets and Showcase 09.
+- **Verification**:
+  - `cargo clippy --workspace --all-targets -- -D warnings` & `cargo clippy -p kyne-cli --no-default-features --all-targets -- -D warnings`: **0 warnings**.
+  - `RUSTFLAGS="-D warnings" cargo test --workspace --quiet`: **77/77 passed** (`+7` new tests: 2 `.cube`/preset LUT unit tests + 1 Lottie cubic-Bézier keyframe unit test in `kyne-core`, plus 4 cross-platform CPU+GPU integration tests in `chaos_suite.rs` covering Lottie keyframes, custom `.cube` + all 4 LUT presets CPU/GPU parity, CLI `--contact-sheet 3x2`, and Showcase 09 E2E).
+  - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features --quiet`: **33/33 passed** (`+4`).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.17 MiB` (`1,227,632 B`)** (`<= 1.25 MiB` budget), **`kyne` = `2.56 MiB` (`2,679,664 B`)** (`<= 2.75 MiB` budget).

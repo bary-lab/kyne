@@ -710,6 +710,7 @@ fn scale_scene_for_probe(scene: &mut Scene, s: f32) {
                 }
             }
             LayerKind::Svg { w, h, .. }
+            | LayerKind::Lottie { w, h, .. }
             | LayerKind::Image { w, h, .. }
             | LayerKind::Sequence { w, h, .. }
             | LayerKind::Video { w, h, .. }

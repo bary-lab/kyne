@@ -158,13 +158,14 @@ fn parse_script_into(
             }
             "canvas" => parse_canvas(&tokens[1..], scene, line_no)?,
             "preset" => apply_preset(&tokens[1..], scene, line_no)?,
-            "grade" => parse_grade(&tokens[1..], scene, line_no)?,
+            "grade" => parse_grade(&tokens[1..], base_dir, scene, line_no)?,
             "cam" | "camera" => parse_camera(&tokens[1..], scene, line_no)?,
             "rect" => scene.layers.push(parse_rect(&tokens[1..], line_no)?),
             "circle" => scene.layers.push(parse_circle(&tokens[1..], line_no)?),
             "line" => scene.layers.push(parse_line(&tokens[1..], line_no)?),
             "text" => scene.layers.push(parse_text(&tokens[1..], line_no)?),
             "svg" => scene.layers.push(parse_svg(&tokens[1..], line_no)?),
+            "lottie" => scene.layers.push(parse_lottie(&tokens[1..], base_dir, line_no)?),
             "poly" | "star" => scene.layers.push(parse_poly(&tokens[1..], line_no)?),
             "image" => scene.layers.push(parse_image(&tokens[1..], line_no)?),
             "seq" => scene.layers.push(parse_seq(&tokens[1..], line_no)?),
@@ -520,7 +521,12 @@ fn apply_preset(tokens: &[String], scene: &mut Scene, line: usize) -> Result<(),
     Ok(())
 }
 
-fn parse_grade(tokens: &[String], scene: &mut Scene, line: usize) -> Result<(), ParseError> {
+fn parse_grade(
+    tokens: &[String],
+    base_dir: Option<&Path>,
+    scene: &mut Scene,
+    line: usize,
+) -> Result<(), ParseError> {
     let (pos, kv) = parse_kv(tokens);
     for p in pos {
         match p {
@@ -567,6 +573,34 @@ fn parse_grade(tokens: &[String], scene: &mut Scene, line: usize) -> Result<(), 
             scene.grade.bloom_anamorphic = an.clamp(0.5, 6.0);
         }
     }
+    if let Some(lut_raw) = kv.get("lut") {
+        let trimmed = lut_raw.trim();
+        if trimmed.eq_ignore_ascii_case("none") || trimmed.is_empty() {
+            scene.grade.lut = None;
+        } else {
+            let is_builtin = matches!(
+                trimmed.to_ascii_lowercase().as_str(),
+                "kodak" | "teal-orange" | "teal_orange" | "fuji" | "noir"
+            );
+            if is_builtin {
+                scene.grade.lut = Some(trimmed.to_string());
+            } else {
+                let p = Path::new(trimmed);
+                let resolved = if p.is_absolute() {
+                    p.to_path_buf()
+                } else if let Some(base) = base_dir {
+                    let cand = base.join(p);
+                    if cand.exists() { cand } else { p.to_path_buf() }
+                } else {
+                    p.to_path_buf()
+                };
+                scene.grade.lut = Some(resolved.to_string_lossy().into_owned());
+            }
+        }
+    }
+    scene.grade.lut_strength = f32_kv(&kv, "lut_strength", scene.grade.lut_strength)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.0, 1.0);
     Ok(())
 }
 
@@ -926,6 +960,68 @@ fn parse_svg(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
             tip_glow,
             morph_to,
             morph,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_lottie(
+    tokens: &[String],
+    base_dir: Option<&Path>,
+    line: usize,
+) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let (id, raw_src) = if let Some(src) = kv.get("src") {
+        let id = pos.first().copied().unwrap_or("lottie");
+        (id, *src)
+    } else if pos.len() >= 2 {
+        (pos[0], pos[1])
+    } else if let Some(first) = pos.first() {
+        ("lottie", *first)
+    } else {
+        return Err(ParseError {
+            line,
+            message: "lottie requires a JSON path (e.g. `lottie \"anim.json\"`)".into(),
+        });
+    };
+
+    let resolved_src = if raw_src.trim_start().starts_with('{') {
+        raw_src.to_string()
+    } else {
+        let p = Path::new(raw_src);
+        let resolved = if p.is_absolute() {
+            p.to_path_buf()
+        } else if let Some(base) = base_dir {
+            let cand = base.join(p);
+            if cand.exists() { cand } else { p.to_path_buf() }
+        } else {
+            p.to_path_buf()
+        };
+        resolved.to_string_lossy().into_owned()
+    };
+
+    let w = f32_kv(&kv, "w", 320.0)
+        .map_err(|message| ParseError { line, message })?
+        .max(1.0);
+    let h = f32_kv(&kv, "h", w)
+        .map_err(|message| ParseError { line, message })?
+        .max(1.0);
+    let loop_anim = kv
+        .get("loop")
+        .is_none_or(|v| *v != "false" && *v != "0");
+    let speed = f32_kv(&kv, "speed", 1.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.05, 16.0);
+
+    let mut layer = Layer::new(
+        id,
+        LayerKind::Lottie {
+            src: resolved_src,
+            w,
+            h,
+            loop_anim,
+            speed,
         },
     );
     apply_common_layer_attrs(&mut layer, &kv, line)?;

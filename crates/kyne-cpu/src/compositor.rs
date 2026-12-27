@@ -6,12 +6,12 @@ use crate::video::load_video_frame_rgba8;
 use kyne_audio::{AudioBuffer, analyze_scene_beats_cached, mix_scene_audio_cached};
 use kyne_core::{
     Affine2D, AudioVizStyle, BlendMode, EvaluatedFrame, EvaluatedLayer, Fill, FitMode, GridStyle,
-    LayerKind, LinearRgba, Rgba8, Scene, Shadow, Stroke, TextStagger, evaluate_scene,
-    evaluate_scene_with_audio,
+    LayerKind, LinearRgba, LottieGeometry, Rgba8, Scene, Shadow, Stroke, TextAlign, TextStagger,
+    evaluate_scene, evaluate_scene_with_audio, load_cached_lottie,
 };
 use kyne_vector::{
-    CoverageMask, FillRule, TextStyle, layout_text, morph_svg_documents, parse_svg_source,
-    rasterize_path,
+    CoverageMask, FillRule, Path, TextStyle, ellipse_path, layout_text, morph_svg_documents,
+    parse_svg_source, rasterize_path, rounded_rect_path,
 };
 
 /// Evaluate a scene at time `t`, automatically applying cached beat/bass/energy audio reactions
@@ -377,6 +377,7 @@ fn estimate_layer_screen_bounds(
             )
         }
         LayerKind::Svg { w, h, .. }
+        | LayerKind::Lottie { w, h, .. }
         | LayerKind::Image { w, h, .. }
         | LayerKind::Sequence { w, h, .. }
         | LayerKind::Video { w, h, .. }
@@ -783,6 +784,27 @@ fn render_evaluated_layer(
                 *gain,
                 t,
                 scene_audio,
+                opacity,
+                layer.blend,
+            );
+        }
+        LayerKind::Lottie {
+            src,
+            w,
+            h,
+            loop_anim,
+            speed,
+        } => {
+            let local_t = (t - layer.start).max(0.0);
+            draw_lottie_layer(
+                fb,
+                xform,
+                src,
+                *w,
+                *h,
+                local_t,
+                *speed,
+                *loop_anim,
                 opacity,
                 layer.blend,
             );
@@ -2375,6 +2397,242 @@ fn draw_image_layer_blended(
             }
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_lottie_layer(
+    fb: &mut FrameBuffer,
+    xform: Affine2D,
+    src: &str,
+    w: f32,
+    h: f32,
+    local_t: f32,
+    speed: f32,
+    loop_anim: bool,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    if w <= 0.0 || h <= 0.0 || opacity <= 1e-4 {
+        return;
+    }
+    let Some(anim) = load_cached_lottie(src) else {
+        return;
+    };
+    let items = anim.evaluate_at(local_t, speed, loop_anim);
+    if items.is_empty() {
+        return;
+    }
+    let comp_w = anim.width.max(1.0);
+    let comp_h = anim.height.max(1.0);
+    let scale = (w / comp_w).min(h / comp_h);
+    let draw_w = comp_w * scale;
+    let draw_h = comp_h * scale;
+    let to_local =
+        Affine2D::translate(-draw_w * 0.5, -draw_h * 0.5).concat(Affine2D::scale(scale, scale));
+    let world_from_comp = xform.concat(to_local);
+    let (gx0, gy0, gx1, gy1) = xform.transform_aabb(-w * 0.5, -h * 0.5, w * 0.5, h * 0.5);
+    let gw = (gx1 - gx0).max(1.0);
+    let gh = (gy1 - gy0).max(1.0);
+
+    for item in &items {
+        let alpha = (opacity * item.opacity).clamp(0.0, 1.0);
+        if alpha <= 1e-4 {
+            continue;
+        }
+        let local_path = lottie_geometry_to_path(&item.geometry);
+        if local_path.cmds.is_empty() {
+            continue;
+        }
+        let world_from_shape = world_from_comp.concat(item.transform);
+        let t_path = local_path.transformed(world_from_shape);
+
+        if let Some(fill_col) = item.fill {
+            let rule = if item.even_odd {
+                FillRule::EvenOdd
+            } else {
+                FillRule::NonZero
+            };
+            if let Some(mask) = rasterize_path(&t_path, fb.width, fb.height, rule) {
+                let f = Fill::solid(fill_col);
+                blit_mask_with_fill(
+                    fb, &mask, mask.x, mask.y, &f, gx0, gy0, gw, gh, alpha, blend,
+                );
+            }
+        }
+        if let Some((stroke_col, stroke_w)) = item.stroke {
+            let sw = (stroke_w * world_from_shape.approx_scale()).max(0.5);
+            let (outline, _) = t_path.stroke_outline_trimmed(sw, 0.0, 1.0);
+            if let Some(mask) = rasterize_path(&outline, fb.width, fb.height, FillRule::NonZero) {
+                let sf = Fill::solid(stroke_col);
+                blit_mask_with_fill(
+                    fb, &mask, mask.x, mask.y, &sf, gx0, gy0, gw, gh, alpha, blend,
+                );
+            }
+        }
+    }
+}
+
+fn lottie_geometry_to_path(geom: &LottieGeometry) -> Path {
+    match geom {
+        LottieGeometry::Bezier(b) => {
+            let mut p = Path::new();
+            let n = b.vertices.len();
+            if n == 0 {
+                return p;
+            }
+            p.move_to(b.vertices[0][0], b.vertices[0][1]);
+            let segs = if b.closed { n } else { n.saturating_sub(1) };
+            for i in 0..segs {
+                let j = (i + 1) % n;
+                let v0 = b.vertices[i];
+                let v1 = b.vertices[j];
+                let o0 = b.out_tangents.get(i).copied().unwrap_or([0.0, 0.0]);
+                let i1 = b.in_tangents.get(j).copied().unwrap_or([0.0, 0.0]);
+                let c1 = [v0[0] + o0[0], v0[1] + o0[1]];
+                let c2 = [v1[0] + i1[0], v1[1] + i1[1]];
+                if o0[0].abs() < 1e-4
+                    && o0[1].abs() < 1e-4
+                    && i1[0].abs() < 1e-4
+                    && i1[1].abs() < 1e-4
+                {
+                    p.line_to(v1[0], v1[1]);
+                } else {
+                    p.cubic_to(c1[0], c1[1], c2[0], c2[1], v1[0], v1[1]);
+                }
+            }
+            if b.closed {
+                p.close();
+            }
+            p
+        }
+        LottieGeometry::Rect {
+            cx,
+            cy,
+            w,
+            h,
+            radius,
+        } => rounded_rect_path(cx - w * 0.5, cy - h * 0.5, *w, *h, *radius),
+        LottieGeometry::Ellipse { cx, cy, rx, ry } => ellipse_path(*cx, *cy, *rx, *ry),
+        LottieGeometry::Polystar {
+            is_star,
+            points,
+            cx,
+            cy,
+            rotation_deg,
+            outer_r,
+            inner_r,
+        } => {
+            let mut p = Path::new();
+            let pts = (*points).max(3);
+            let rot0 = (rotation_deg - 90.0).to_radians();
+            let steps = if *is_star { pts * 2 } else { pts };
+            for i in 0..steps {
+                let ang = rot0 + (i as f32 / steps as f32) * std::f32::consts::TAU;
+                let r = if *is_star && i % 2 == 1 {
+                    *inner_r
+                } else {
+                    *outer_r
+                };
+                let vx = cx + ang.cos() * r;
+                let vy = cy + ang.sin() * r;
+                if i == 0 {
+                    p.move_to(vx, vy);
+                } else {
+                    p.line_to(vx, vy);
+                }
+            }
+            p.close();
+            p
+        }
+    }
+}
+
+/// Build a native CLI storyboard contact sheet with crisp per-tile frame/timecode badges.
+pub fn build_storyboard_sheet(
+    frames: &[(u32, f32, FrameBuffer)],
+    cols: u32,
+    tile_w: u32,
+    padding: u32,
+    bg: Rgba8,
+) -> FrameBuffer {
+    if frames.is_empty() {
+        return FrameBuffer::new(tile_w.max(64), tile_w.max(64));
+    }
+    let raw_frames: Vec<FrameBuffer> = frames.iter().map(|(_, _, fb)| fb.clone()).collect();
+    let mut sheet = FrameBuffer::build_contact_sheet(&raw_frames, cols, tile_w, padding, bg);
+    let cols = cols.max(1);
+    let aspect = frames[0].2.height as f32 / frames[0].2.width.max(1) as f32;
+    let tile_h = ((tile_w as f32 * aspect).round() as u32).max(16);
+    let font_size = (tile_w as f32 * 0.022).clamp(11.0, 15.0);
+    let pad_x = (font_size * 0.58).round();
+    let pad_y = (font_size * 0.30).round();
+    let pill_fill = Fill::solid(Rgba8::new(10, 14, 24, 212));
+    let pill_stroke = Some(Stroke {
+        color: Rgba8::new(255, 255, 255, 58),
+        width: 1.0,
+    });
+    let text_fill = Fill::solid(Rgba8::new(241, 245, 249, 255));
+
+    for (i, (frame_idx, time_sec, _)) in frames.iter().enumerate() {
+        let c = (i as u32) % cols;
+        let r = (i as u32) / cols;
+        let ox = (padding + c * (tile_w + padding)) as f32;
+        let oy = (padding + r * (tile_h + padding)) as f32;
+        let label = format!("F{:04}  {:.2}s", frame_idx, time_sec);
+        let style = TextStyle {
+            size: font_size,
+            weight: 600,
+            align: TextAlign::Left,
+            tracking: 0.4,
+            line_height: 1.15,
+            max_width: None,
+            font_path: None,
+            mono: true,
+            tabular: true,
+        };
+        let layout = layout_text(&label, &style, true);
+        let text_w = (layout.max_x - layout.min_x).max(font_size * 3.0);
+        let text_h = (layout.max_y - layout.min_y).max(font_size);
+        let pill_w = text_w + pad_x * 2.0;
+        let pill_h = text_h + pad_y * 2.0;
+        let margin = (font_size * 0.65).round();
+        let px_cx = ox + margin + pill_w * 0.5;
+        let py_cy = oy + margin + pill_h * 0.5;
+        draw_rounded_rect_direct(
+            &mut sheet,
+            px_cx,
+            py_cy,
+            pill_w,
+            pill_h,
+            (pill_h * 0.34).min(8.0),
+            &pill_fill,
+            pill_stroke,
+            1.0,
+            BlendMode::Normal,
+        );
+        let tx = ox + margin + pad_x - layout.min_x;
+        let ty = oy + margin + pad_y - layout.min_y;
+        for g in &layout.glyphs {
+            if let Some(ref mask) = g.mask {
+                let dx = (tx + g.x).floor() as i32 + mask.x;
+                let dy = (ty + g.baseline_y).round() as i32 + mask.y;
+                blit_mask_with_fill(
+                    &mut sheet,
+                    mask,
+                    dx,
+                    dy,
+                    &text_fill,
+                    ox + margin,
+                    oy + margin,
+                    pill_w,
+                    pill_h,
+                    1.0,
+                    BlendMode::Normal,
+                );
+            }
+        }
+    }
+    sheet
 }
 
 pub fn composite_over(dst: &mut FrameBuffer, src: &FrameBuffer, mode: BlendMode) {

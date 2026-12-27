@@ -1,7 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use kyne_core::{
     Affine2D, BlendMode, EvaluatedLayer, Fill, FitMode, GradeConfig, GridStyle, LayerKind, Scene,
-    Shadow, ToneMap, TransitionKind,
+    Shadow, ToneMap, TransitionKind, load_cached_lut,
 };
 use kyne_cpu::{
     FrameBuffer, RawImageRgba8, compositor::render_layer_tight_rgba8_with_audio,
@@ -583,8 +583,26 @@ impl GpuRenderer {
             passes.push(comb);
         }
 
-        // Cinema Post-Processing + Perceptual Grain + Dither + RGBA8 or GPU-Direct NV12 pack
+        // Cinema Post-Processing + 3D LUT + Perceptual Grain + Dither + RGBA8 or GPU-Direct NV12 pack
         let mut pg = self.build_post_grade(&eval_center.grade, frame_index);
+        if eval_center.grade.lut_strength > 1e-4
+            && let Some(lut) = eval_center.grade.lut.as_deref().and_then(load_cached_lut)
+        {
+            let lut_base_u32 = (overlay_total_bytes / 4) as f32;
+            overlay_total_bytes += lut.packed_u32_bytes.len();
+            overlay_chunks.push(OverlayChunk {
+                sig: lut.signature,
+                bytes: OverlayBytes::Patch(Arc::clone(&lut.packed_u32_bytes)),
+            });
+            pg.geom0 = [
+                lut_base_u32,
+                lut.size as f32,
+                eval_center.grade.lut_strength.clamp(0.0, 1.0),
+                0.0,
+            ];
+            pg.inv0 = [lut.domain_min[0], lut.domain_min[1], lut.domain_min[2], 0.0];
+            pg.inv1 = [lut.domain_max[0], lut.domain_max[1], lut.domain_max[2], 0.0];
+        }
         if pack_nv12 {
             pg.extra[3] = 1.0;
             passes.push(pg);
@@ -1510,6 +1528,23 @@ fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
             morph.to_bits().hash(&mut h);
             Some(h.finish())
         }
+        LayerKind::Lottie {
+            src,
+            w,
+            h: hh,
+            loop_anim,
+            speed,
+        } => {
+            5u8.hash(&mut h);
+            src.hash(&mut h);
+            w.to_bits().hash(&mut h);
+            hh.to_bits().hash(&mut h);
+            loop_anim.hash(&mut h);
+            let local_t = (t - ev.layer.start).max(0.0) * speed.max(0.05);
+            let q = (local_t * 60.0).round() as u32;
+            q.hash(&mut h);
+            Some(h.finish())
+        }
         LayerKind::Image { src, w, h: hh, .. } => {
             3u8.hash(&mut h);
             src.hash(&mut h);
@@ -1739,6 +1774,7 @@ fn needs_cpu_overlay_pass(layer: &kyne_core::Layer) -> bool {
         }
         LayerKind::Text { .. }
         | LayerKind::Svg { .. }
+        | LayerKind::Lottie { .. }
         | LayerKind::Chart { .. }
         | LayerKind::AudioViz { .. } => true,
     }

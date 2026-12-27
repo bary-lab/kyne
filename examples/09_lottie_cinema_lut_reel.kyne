@@ -1,0 +1,88 @@
+# Kyne v4.4 Flagship Showcase 09 — Lottie JSON Vector Engine + 3D Cinema LUT + Beat Sync + Native Storyboard
+# Render cinema video:      kyne render examples/09_lottie_cinema_lut_reel.kyne -o out_09.mp4
+# Render 3x2 storyboard:    kyne render examples/09_lottie_cinema_lut_reel.kyne --contact-sheet 3x2 -o docs/assets/showcase_09_final.png
+# Audit visual quality:     kyne eval examples/09_lottie_cinema_lut_reel.kyne
+
+canvas 1920x1080 @60 dur=6.0 bg=#070B14 shutter=180 samples=4
+grade aces exp=1.08 contrast=1.06 sat=1.12 bloom=0.38:0.72:1.40 vig=0.22 grain=0.012 lut=teal-orange lut_strength=0.82
+
+# Atmospheric cinema backdrop + precision architectural grid + floating bokeh
+mesh bg_mesh x=960 y=540 w=1920 h=1080 colors=#061824,#0D3144,#1F1830,#3A1C12 speed=0.55 scale=1.15 seed=9.0 opacity=0.94
+grid bg_grid style=dots x=960 y=540 w=1920 h=1080 spacing=48 thickness=1.5 color=#7DD3FC2C fade=0.55 scroll_x=18 scroll_y=-10
+particles bokeh x=960 y=540 w=1920 h=1080 count=46 speed=28 min_r=2 max_r=7 color=#FDBA7477 seed=44
+
+# Ambient teal & amber cinema glow orbs behind Lottie hero stage
+circle hero_glow_a x=1420 y=470 r=340 fill=radial(#38BDF877,#38BDF800) blend=screen
+circle hero_glow_b x=1460 y=530 r=260 fill=radial(#F9731688,#F9731600) blend=screen
+
+# Top editorial badge + main typography (generous margin below storyboard timecode)
+rect top_badge x=300 y=174 w=372 h=48 r=24 fill=#06111DF0 stroke=#38BDF899:1.6
+text top_badge_txt "KYNE 4.4 · CINEMA LUT" x=300 y=174 size=21 weight=700 fill=#E0F2FE mono=true tracking=1.6
+
+text title_main "LOTTIE + 3D LUT" x=120 y=286 size=86 weight=800 align=left fill=linear(95,#FFFFFF,#BAE6FD,#FDBA74) tracking=-1.5 shadow=0:10:28:#000000AA
+text title_sub "Bodymovin Bézier keyframes · Adobe .cube tetrahedral LUTs" x=120 y=372 size=29 weight=500 align=left max_width=920 fill=#E2E8F0 line_height=1.3
+
+# Three beat-reactive frosted-glass KPI cards with crisp readable telemetry
+rect card_1 x=255 y=525 w=270 h=162 r=22 fill=#0C1929CC stroke=#38BDF866:1.6 backdrop_blur=14 shadow=0:16:36:#00000088
+text card_1_k "3D COLOR LUT" x=255 y=482 size=19 weight=700 fill=#7DD3FC mono=true tracking=1.2
+text card_1_v "17³ CUBE" x=255 y=528 size=38 weight=800 fill=#FFFFFF
+text card_1_s "TEAL-ORANGE" x=255 y=574 size=19 weight=600 fill=#CBD5E1 mono=true
+
+rect card_2 x=545 y=525 w=270 h=162 r=22 fill=#0C1929CC stroke=#FB923C66:1.6 backdrop_blur=14 shadow=0:16:36:#00000088
+text card_2_k "VECTOR JSON" x=545 y=482 size=19 weight=700 fill=#FDBA74 mono=true tracking=1.2
+text card_2_v "LOTTIE" x=545 y=528 size=38 weight=800 fill=#FFFFFF
+text card_2_s "TY:4 · BEZIER" x=545 y=574 size=19 weight=600 fill=#CBD5E1 mono=true
+
+rect card_3 x=835 y=525 w=270 h=162 r=22 fill=#0C1929CC stroke=#34D39966:1.6 backdrop_blur=14 shadow=0:16:36:#00000088
+text card_3_k "STORYBOARD" x=835 y=482 size=19 weight=700 fill=#6EE7B7 mono=true tracking=1.2
+text card_3_v "3×2 CLI" x=835 y=528 size=38 weight=800 fill=#FFFFFF
+text card_3_s "1-CMD PNG" x=835 y=574 size=19 weight=600 fill=#CBD5E1 mono=true
+
+# Live audio-reactive spectrum panel under KPI cards
+rect viz_panel x=545 y=785 w=850 h=246 r=24 fill=#091322CC stroke=#FFFFFF30:1.6 backdrop_blur=14 shadow=0:18:40:#00000099
+text viz_hdr "120 BPM SPECTRAL PULSE · GPU + CPU PARITY" x=160 y=700 size=21 weight=700 align=left fill=#CBD5E1 mono=true tracking=1.2
+audio_viz spec style=bars x=545 y=812 w=770 h=148 bars=28 fill=linear(0,#38BDF8,#FDBA74) mirror=true gain=2.2
+
+# Right Hero Stage — Frosted Glass Showcase housing Live Animated Lottie JSON
+rect lottie_frame x=1420 y=506 w=580 h=696 r=34 fill=#0A1525CC stroke=#7DD3FC55:1.8 backdrop_blur=18 shadow=0:24:56:#000000AA
+text lottie_tag "LIVE LOTTIE JSON · 60 FPS" x=1420 y=214 size=22 weight=700 fill=#7DD3FC mono=true tracking=1.6
+lottie hero_lottie "assets/pulse_loader.lottie.json" x=1420 y=504 w=470 h=470 loop=true speed=1.0
+text lottie_cap "pulse_loader.lottie.json · ty:4" x=1420 y=798 size=22 weight=600 fill=#E2E8F0 mono=true
+
+# Footer status bar
+text footer_txt "kyne render examples/09_lottie_cinema_lut_reel.kyne --contact-sheet 3x2" x=120 y=992 size=22 weight=600 align=left fill=#CBD5E1 mono=true
+
+# Entrance animations (smooth Apple springs + crisp kinetic choreography)
+anim title_main.reveal 0 -> 1 t=0.05..0.85 ease=out_cubic
+anim card_1.y 560 -> 525 t=0.0..0.70 ease=spring(180,18,1)
+anim card_2.y 575 -> 525 t=0.08..0.78 ease=spring(180,18,1)
+anim card_3.y 590 -> 525 t=0.16..0.86 ease=spring(180,18,1)
+anim lottie_frame.scale 0.92 -> 1.0 t=0.0..0.80 ease=spring(170,18,1)
+anim hero_lottie.scale 0.88 -> 1.0 t=0.0..0.85 ease=spring(160,16,1)
+
+# Subtle camera drift over 6 seconds
+anim cam.zoom 1.0 -> 1.032 t=0.0..6.0 ease=in_out_cubic
+
+# Synthesized 120 BPM cinema soundtrack (kick pulse + ambient pad + shimmering high arpeggio)
+audio pad_bed synth=pad freq=110 t=0.0 dur=6.0 vol=-15db fade=0.20:0.40 lowpass=2400
+audio arp_bed synth=arp freq=330 t=0.0 dur=6.0 vol=-11db fade=0.10:0.20
+audio hi_bed synth=arp freq=880 t=0.0 dur=6.0 vol=-15db fade=0.10:0.20
+audio b0 synth=sub_hit freq=58 t=0.25 vol=-3db
+audio b1 synth=sub_hit freq=58 t=0.75 vol=-3db
+audio b2 synth=sub_hit freq=58 t=1.25 vol=-3db
+audio b3 synth=sub_hit freq=58 t=1.75 vol=-3db
+audio b4 synth=sub_hit freq=58 t=2.25 vol=-3db
+audio b5 synth=sub_hit freq=58 t=2.75 vol=-3db
+audio b6 synth=sub_hit freq=58 t=3.25 vol=-3db
+audio b7 synth=sub_hit freq=58 t=3.75 vol=-3db
+audio b8 synth=sub_hit freq=58 t=4.25 vol=-3db
+audio b9 synth=sub_hit freq=58 t=4.75 vol=-3db
+audio b10 synth=sub_hit freq=58 t=5.25 vol=-3db
+audio b11 synth=sub_hit freq=58 t=5.75 vol=-3db
+
+# Automatic beat-reactive modulation (@beat / @bass / @energy)
+react hero_lottie scale @beat min=0.98 max=1.09 smoothing=0.22
+react hero_glow_b scale @bass min=0.95 max=1.24 smoothing=0.18
+react card_1 scale @beat min=1.00 max=1.035 smoothing=0.24
+react card_2 scale @bass min=1.00 max=1.035 smoothing=0.24
+react card_3 scale @energy min=1.00 max=1.035 smoothing=0.24

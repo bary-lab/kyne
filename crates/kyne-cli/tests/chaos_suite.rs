@@ -1633,3 +1633,276 @@ fn chaos_showcase_08_svg_morph_beat_sync_cpu_and_gpu() {
         assert!(gpu_lit > 4_000, "Showcase 08 GPU render unexpectedly dark: {gpu_lit}");
     }
 }
+
+#[test]
+fn chaos_lottie_json_keyframes_cpu_and_gpu() {
+    let dir = std::env::temp_dir().join("kyne_chaos_lottie_v44");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let lottie_path = dir.join("spinner.json");
+    std::fs::write(
+        &lottie_path,
+        r#"{
+          "v": "5.9.0", "fr": 30, "ip": 0, "op": 60, "w": 200, "h": 200,
+          "layers": [
+            {
+              "ind": 1, "ty": 4, "ip": 0, "op": 60,
+              "ks": {
+                "o": { "a": 0, "k": 100 },
+                "r": { "a": 0, "k": 0 },
+                "p": {
+                  "a": 1,
+                  "k": [
+                    { "t": 0, "s": [45, 100], "e": [155, 100], "o": { "x": [0.22], "y": [1.0] }, "i": { "x": [0.36], "y": [1.0] } },
+                    { "t": 60, "s": [155, 100] }
+                  ]
+                },
+                "a": { "a": 0, "k": [0, 0] },
+                "s": { "a": 0, "k": [100, 100] }
+              },
+              "shapes": [
+                {
+                  "ty": "gr",
+                  "it": [
+                    { "ty": "sr", "sy": 1, "pt": { "a": 0, "k": 5 }, "p": { "a": 0, "k": [0, 0] }, "r": { "a": 0, "k": 0 }, "or": { "a": 0, "k": 38 }, "ir": { "a": 0, "k": 18 } },
+                    { "ty": "fl", "c": { "a": 0, "k": [0.98, 0.52, 0.14, 1] }, "o": { "a": 0, "k": 100 } },
+                    { "ty": "tr", "p": { "a": 0, "k": [0, 0] }, "a": { "a": 0, "k": [0, 0] }, "s": { "a": 0, "k": [100, 100] }, "r": { "a": 0, "k": 0 }, "o": { "a": 0, "k": 100 } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }"#,
+    )
+    .unwrap();
+
+    let script = format!(
+        r#"
+        canvas 320x180 @30 dur=2.0 bg=#080C18
+        lottie anim "{}" x=160 y=90 w=160 h=160 loop=true speed=1.0
+        "#,
+        dsl_path(&lottie_path)
+    );
+    let scene = parse_scene(&script).expect("Lottie scene parses");
+
+    let cpu_f0 = render_frame(&scene, 0).to_rgba8_bytes();
+    let cpu_f45 = render_frame(&scene, 45).to_rgba8_bytes();
+    let diff: u64 = cpu_f0
+        .iter()
+        .zip(cpu_f45.iter())
+        .map(|(&a, &b)| (a as i32 - b as i32).unsigned_abs() as u64)
+        .sum();
+    assert!(
+        diff > 150_000,
+        "Lottie keyframe motion should significantly move pixels between f0 and f45 (diff={diff})"
+    );
+
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(320, 180) {
+        let gpu_f45 = gpu.render_frame_rgba8(&scene, 45).expect("GPU Lottie render");
+        let mut err_sum = 0u64;
+        for (c, g) in cpu_f45.as_chunks::<4>().0.iter().zip(gpu_f45.as_chunks::<4>().0.iter()) {
+            err_sum += (c[0] as i32 - g[0] as i32).unsigned_abs() as u64
+                + (c[1] as i32 - g[1] as i32).unsigned_abs() as u64
+                + (c[2] as i32 - g[2] as i32).unsigned_abs() as u64;
+        }
+        let mean_err = err_sum as f64 / (320.0 * 180.0 * 3.0);
+        assert!(
+            mean_err < 5.0,
+            "CPU vs GPU Lottie render parity drifted: mean_err={mean_err:.2}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chaos_3d_cube_lut_and_presets_cpu_gpu_parity() {
+    let dir = std::env::temp_dir().join("kyne_chaos_lut_v44");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Custom 2x2x2 Adobe .cube LUT that cleanly swaps Red <-> Blue channels!
+    let cube_path = dir.join("swap_rb.cube");
+    std::fs::write(
+        &cube_path,
+        "TITLE \"Swap RB\"\nLUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n",
+    )
+    .unwrap();
+
+    let base_scene = parse_scene(
+        r#"
+        canvas 240x136 @30 dur=0.5 bg=#182436
+        rect swatch x=120 y=68 w=160 h=88 r=12 fill=#EA580C
+        "#,
+    )
+    .unwrap();
+    let cube_scene = parse_scene(&format!(
+        r#"
+        canvas 240x136 @30 dur=0.5 bg=#182436
+        grade none lut="{}" lut_strength=1.0
+        rect swatch x=120 y=68 w=160 h=88 r=12 fill=#EA580C
+        "#,
+        dsl_path(&cube_path)
+    ))
+    .unwrap();
+
+    let px_idx = (68 * 240 + 120) * 4;
+    let base_cpu = render_frame(&base_scene, 0).to_rgba8_bytes();
+    let cube_cpu = render_frame(&cube_scene, 0).to_rgba8_bytes();
+    // Original #EA580C has high R (>200) and low B (<30); swapped LUT flips to low R and high B!
+    assert!(base_cpu[px_idx] > 200 && base_cpu[px_idx + 2] < 40);
+    assert!(
+        cube_cpu[px_idx] < 40 && cube_cpu[px_idx + 2] > 200,
+        "custom .cube LUT failed to swap R/B on CPU: {:?}",
+        &cube_cpu[px_idx..px_idx + 4]
+    );
+
+    // Check all 4 built-in presets + CPU/GPU parity on teal-orange & custom .cube!
+    for preset in ["kodak", "teal-orange", "fuji", "noir"] {
+        let p_scene = parse_scene(&format!(
+            r#"
+            canvas 240x136 @30 dur=0.5 bg=#182436
+            grade aces lut={preset} lut_strength=0.85
+            rect swatch x=120 y=68 w=160 h=88 r=12 fill=#EA580C
+            "#
+        ))
+        .unwrap();
+        let cpu_rgba = render_frame(&p_scene, 0).to_rgba8_bytes();
+        if preset == "noir" {
+            let r = cpu_rgba[px_idx] as i32;
+            let g = cpu_rgba[px_idx + 1] as i32;
+            let b = cpu_rgba[px_idx + 2] as i32;
+            assert!(
+                (r - g).abs() <= 45 && (g - b).abs() <= 45,
+                "noir LUT should heavily desaturate orange swatch: ({r},{g},{b})"
+            );
+        }
+        #[cfg(feature = "gpu")]
+        if let Some(mut gpu) = try_gpu(240, 136) {
+            let gpu_rgba = gpu.render_frame_rgba8(&p_scene, 0).expect("GPU LUT preset");
+            let mut err_sum = 0u64;
+            for (c, g) in cpu_rgba.as_chunks::<4>().0.iter().zip(gpu_rgba.as_chunks::<4>().0.iter()) {
+                err_sum += (c[0] as i32 - g[0] as i32).unsigned_abs() as u64
+                    + (c[1] as i32 - g[1] as i32).unsigned_abs() as u64
+                    + (c[2] as i32 - g[2] as i32).unsigned_abs() as u64;
+            }
+            let mean_err = err_sum as f64 / (240.0 * 136.0 * 3.0);
+            assert!(
+                mean_err < 6.0,
+                "CPU vs GPU 3D LUT `{preset}` parity drifted: mean_err={mean_err:.2}"
+            );
+        }
+    }
+
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(240, 136) {
+        let cube_gpu = gpu.render_frame_rgba8(&cube_scene, 0).expect("GPU custom .cube LUT");
+        assert!(
+            cube_gpu[px_idx] < 40 && cube_gpu[px_idx + 2] > 200,
+            "custom .cube LUT failed to swap R/B on GPU: {:?}",
+            &cube_gpu[px_idx..px_idx + 4]
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chaos_cli_render_contact_sheet_storyboard() {
+    let bin = env!("CARGO_BIN_EXE_kyne-lite");
+    let dir = std::env::temp_dir().join("kyne_chaos_contact_sheet_v44");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let script = dir.join("story.kyne");
+    std::fs::write(
+        &script,
+        r#"
+        canvas 320x180 @30 dur=2.0 bg=#0B1120
+        rect box x=60 y=90 w=70 h=50 r=10 fill=linear(45,#38BDF8,#FB923C)
+        anim box x 60 -> 260 0.0..2.0 ease=linear
+        "#,
+    )
+    .unwrap();
+
+    let sheet_png = dir.join("storyboard_3x2.png");
+    let st = Command::new(bin)
+        .args([
+            "render",
+            script.to_str().unwrap(),
+            "--contact-sheet",
+            "3x2",
+            "--tile-w",
+            "240",
+            "--cpu",
+            "-o",
+            sheet_png.to_str().unwrap(),
+        ])
+        .status()
+        .expect("run kyne-lite render --contact-sheet 3x2");
+    assert!(st.success(), "--contact-sheet 3x2 render failed");
+
+    let fb = FrameBuffer::load_png(&sheet_png).expect("load storyboard PNG");
+    // 3 columns * 240 + 4 * 16 padding = 784; 2 rows * 135 + 3 * 16 padding = 318
+    assert_eq!(fb.width, 784);
+    assert_eq!(fb.height, 318);
+    let rgba = fb.to_rgba8_bytes();
+    let lit = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] > 80 || px[1] > 80 || px[2] > 80)
+        .count();
+    assert!(lit > 3_000, "storyboard sheet unexpectedly empty: {lit}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chaos_showcase_09_lottie_lut_reel_cpu_and_gpu() {
+    let script_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/09_lottie_cinema_lut_reel.kyne");
+    let scene = parse_scene_from_path(&script_path).expect("Showcase 09 parses cleanly");
+    assert_eq!(scene.canvas.width, 1920);
+    assert_eq!(scene.canvas.height, 1080);
+    assert_eq!(scene.grade.lut.as_deref(), Some("teal-orange"));
+    assert!(
+        scene
+            .layers
+            .iter()
+            .any(|l| matches!(l.kind, kyne_core::LayerKind::Lottie { .. })),
+        "Showcase 09 must contain a Lottie layer"
+    );
+
+    let (report, _) = evaluate_and_autofix(&scene, false);
+    assert!(
+        report.passed,
+        "Showcase 09 failed eval QC: {:?}",
+        report.issues
+    );
+
+    let mut small = scene.clone();
+    small.reframe(320, 180);
+    let cpu_rgba = render_frame(&small, 120).to_rgba8_bytes();
+    let cpu_lit = cpu_rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] > 40 || px[1] > 40 || px[2] > 40)
+        .count();
+    assert!(cpu_lit > 4_000, "Showcase 09 CPU render unexpectedly dark: {cpu_lit}");
+
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(320, 180) {
+        let gpu_rgba = gpu.render_frame_rgba8(&small, 120).expect("Showcase 09 GPU render");
+        let gpu_lit = gpu_rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] > 40 || px[1] > 40 || px[2] > 40)
+            .count();
+        assert!(gpu_lit > 4_000, "Showcase 09 GPU render unexpectedly dark: {gpu_lit}");
+    }
+}

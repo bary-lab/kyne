@@ -4,8 +4,8 @@ pub mod studio;
 use kyne_audio::mix_scene_audio;
 use kyne_core::{KYNE_SPEC, Rgba8, Scene, parse_scene, parse_scene_from_path, serialize_scene};
 use kyne_cpu::{
-    FrameBuffer, evaluate_and_autofix, list_sequence_frames, probe_video_info, render_frame,
-    render_frames_parallel, render_frames_rgba8_parallel,
+    FrameBuffer, build_storyboard_sheet, evaluate_and_autofix, list_sequence_frames,
+    probe_video_info, render_frame, render_frames_parallel, render_frames_rgba8_parallel,
 };
 use kyne_encode::{
     EncoderBackend, Mp4StreamEncoder, VideoCodec, available_encoders, write_animated_apng,
@@ -47,7 +47,7 @@ fn print_help(bin_name: &str) {
         "{bin_name} {} — AI-Native Headless GPU Programmatic Video & Motion Graphics Engine
 
 USAGE:
-  {bin_name} render <script.kyne> -o <out.mp4|out.mov|out.apng|out.gif|out.png|out.wav|dir/f_%04d.png> [--format apng|gif|mp4|mov] [--frame N] [--aspect 9:16|1:1|4:5|16:9] [--w W --h H] [--fps F] [--codec h264|hevc|prores] [--gif-fps 20] [--gif-w 640] [--cpu] [--encoder auto|native|ffmpeg]
+  {bin_name} render <script.kyne> -o <out.mp4|out.mov|out.apng|out.gif|out.png|out.wav|dir/f_%04d.png> [--contact-sheet 3x2] [--tile-w 640] [--format apng|gif|mp4|mov] [--frame N] [--aspect 9:16|1:1|4:5|16:9] [--w W --h H] [--fps F] [--codec h264|hevc|prores] [--gif-fps 20] [--gif-w 640] [--cpu] [--encoder auto|native|ffmpeg]
   {bin_name} preview <script.kyne> -o <sheet.png> [--aspect 9:16|1:1|4:5|16:9] [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
   {bin_name} eval <script.kyne> [--autofix] [--write <fixed.json>]
   {bin_name} analyze <audio.wav|mp3|m4a|mp4|script.kyne> [--json] [--min-gap 0.22]
@@ -718,10 +718,98 @@ fn format_seq_path(pattern: &str, idx: u32) -> PathBuf {
     }
 }
 
+fn parse_grid_spec(spec: &str) -> Result<(u32, u32), String> {
+    let lower = spec.trim().to_ascii_lowercase();
+    let (c_str, r_str) = lower
+        .split_once('x')
+        .ok_or_else(|| format!("invalid --contact-sheet `{spec}` (expected CxR, e.g. 3x2 or 4x2)"))?;
+    let cols = c_str
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| format!("invalid columns in --contact-sheet `{spec}`"))?;
+    let rows = r_str
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| format!("invalid rows in --contact-sheet `{spec}`"))?;
+    if cols == 0 || rows == 0 || cols > 12 || rows > 12 {
+        return Err(format!(
+            "--contact-sheet `{spec}` dimensions must be within 1..=12 (e.g. 3x2)"
+        ));
+    }
+    Ok((cols, rows))
+}
+
+fn render_storyboard_contact_sheet(
+    scene: &Scene,
+    out: &Path,
+    cols: u32,
+    rows: u32,
+    tile_w: u32,
+    force_cpu: bool,
+) -> Result<(), String> {
+    let _ = force_cpu;
+    let count = (cols * rows) as usize;
+    let total = scene.total_frames().max(1);
+    let max_idx = total.saturating_sub(1) as f32;
+    let indices: Vec<u32> = (0..count)
+        .map(|k| {
+            if count <= 1 {
+                (total / 2).min(total.saturating_sub(1))
+            } else {
+                (((k as f32 + 0.5) / count as f32) * max_idx).round() as u32
+            }
+        })
+        .collect();
+    let fps = scene.canvas.fps.max(1) as f32;
+    let t0 = Instant::now();
+
+    #[cfg(feature = "gpu")]
+    let (frames, backend_label) = if !force_cpu
+        && let Ok(mut gpu) = kyne_gpu::GpuRenderer::new(scene.canvas.width, scene.canvas.height)
+    {
+        let name = format!("GPU: {}", gpu.adapter_name());
+        let mut out_frames = Vec::with_capacity(indices.len());
+        for &fi in &indices {
+            out_frames.push(gpu.render_frame_fb(scene, fi)?);
+        }
+        (out_frames, name)
+    } else {
+        (render_frames_parallel(scene, &indices), "CPU".to_string())
+    };
+    #[cfg(not(feature = "gpu"))]
+    let (frames, backend_label) = (render_frames_parallel(scene, &indices), "CPU".to_string());
+
+    let labeled: Vec<(u32, f32, FrameBuffer)> = indices
+        .into_iter()
+        .zip(frames)
+        .map(|(fi, fb)| (fi, fi as f32 / fps, fb))
+        .collect();
+    let sheet = build_storyboard_sheet(
+        &labeled,
+        cols,
+        tile_w.max(96),
+        16,
+        Rgba8::new(10, 12, 18, 255),
+    );
+    sheet.save_png(out)?;
+    eprintln!(
+        "contact sheet {}x{} ({} frames, {}x{}, {}) -> {} in {:.1} ms",
+        cols,
+        rows,
+        labeled.len(),
+        sheet.width,
+        sheet.height,
+        backend_label,
+        out.display(),
+        t0.elapsed().as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
 fn cmd_render(args: &[String]) -> Result<(), String> {
     let input = args.first().ok_or("render requires <script.kyne>")?;
     let mut scene = load_scene_arg(input)?;
-    let mut out = PathBuf::from("out.mp4");
+    let mut out: Option<PathBuf> = None;
     let mut frame_idx = 0u32;
     let mut encoder_backend = EncoderBackend::Auto;
     let mut codec = VideoCodec::H264;
@@ -729,14 +817,35 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
     let mut gif_w = 640u32;
     let mut force_cpu = false;
     let mut format_override: Option<String> = None;
+    let mut contact_sheet: Option<(u32, u32)> = None;
+    let mut tile_w_override: Option<u32> = None;
 
     let mut i = 1;
     while i < args.len() {
-        match args[i].as_str() {
+        let arg = args[i].as_str();
+        if let Some(spec) = arg.strip_prefix("--contact-sheet=") {
+            contact_sheet = Some(parse_grid_spec(spec)?);
+            i += 1;
+            continue;
+        }
+        match arg {
             "-o" | "--out" => {
                 i += 1;
                 if let Some(p) = args.get(i) {
-                    out = PathBuf::from(p);
+                    out = Some(PathBuf::from(p));
+                }
+            }
+            "--contact-sheet" => {
+                i += 1;
+                let spec = args
+                    .get(i)
+                    .ok_or("--contact-sheet requires <CxR> (e.g. 3x2)")?;
+                contact_sheet = Some(parse_grid_spec(spec)?);
+            }
+            "--tile-w" => {
+                i += 1;
+                if let Some(v) = args.get(i) {
+                    tile_w_override = Some(v.parse().unwrap_or(640).max(96));
                 }
             }
             "--frame" => {
@@ -816,6 +925,24 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
         i += 1;
     }
 
+    if let Some((cols, rows)) = contact_sheet {
+        let out_path = out.unwrap_or_else(|| PathBuf::from("contact_sheet.png"));
+        let default_tile_w = if scene.canvas.height > scene.canvas.width {
+            420
+        } else {
+            640
+        };
+        return render_storyboard_contact_sheet(
+            &scene,
+            &out_path,
+            cols,
+            rows,
+            tile_w_override.unwrap_or(default_tile_w),
+            force_cpu,
+        );
+    }
+
+    let out = out.unwrap_or_else(|| PathBuf::from("out.mp4"));
     render_scene_to_path_with_format(
         &scene,
         &out,
