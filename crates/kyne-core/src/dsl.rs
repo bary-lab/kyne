@@ -211,6 +211,9 @@ fn sanitize_scene(scene: &mut Scene) {
         l.transform.scale_x = sanitize_f32(l.transform.scale_x, 1.0, -100.0, 100.0);
         l.transform.scale_y = sanitize_f32(l.transform.scale_y, 1.0, -100.0, 100.0);
         l.transform.rotation_deg = sanitize_f32(l.transform.rotation_deg, 0.0, -36_000.0, 36_000.0);
+        l.transform.rot_x_deg = sanitize_f32(l.transform.rot_x_deg, 0.0, -85.0, 85.0);
+        l.transform.rot_y_deg = sanitize_f32(l.transform.rot_y_deg, 0.0, -85.0, 85.0);
+        l.transform.perspective = sanitize_f32(l.transform.perspective, 1200.0, 180.0, 10_000.0);
     }
     for a in &mut scene.audio {
         a.start = sanitize_f32(a.start, 0.0, 0.0, 3600.0);
@@ -601,6 +604,15 @@ fn apply_common_layer_attrs(
         .map_err(|message| ParseError { line, message })?;
     layer.transform.rotation_deg = f32_kv(kv, "rot", layer.transform.rotation_deg)
         .map_err(|message| ParseError { line, message })?;
+    layer.transform.rot_x_deg = f32_kv(kv, "rx", layer.transform.rot_x_deg)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(-85.0, 85.0);
+    layer.transform.rot_y_deg = f32_kv(kv, "ry", layer.transform.rot_y_deg)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(-85.0, 85.0);
+    layer.transform.perspective = f32_kv(kv, "persp", layer.transform.perspective)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(180.0, 10_000.0);
     layer.transform.anchor_x = f32_kv(kv, "ax", layer.transform.anchor_x)
         .map_err(|message| ParseError { line, message })?;
     layer.transform.anchor_y = f32_kv(kv, "ay", layer.transform.anchor_y)

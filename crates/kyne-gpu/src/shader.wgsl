@@ -1069,4 +1069,70 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         return;
     }
+
+    if (u.mode == 31u) {
+        // GPU-Native 2.5D Perspective Card/Video Homography + Bilinear Sampling + Specular Glare
+        // geom0 = (cx, cy, rx_rad, ry_rad), geom1 = (persp, 0, 0, 0)
+        // Reads flat rendered layer from fb_c, blends onto saved fb_b, writes fb_a
+        let cx = u.geom0.x;
+        let cy = u.geom0.y;
+        let rx = u.geom0.z;
+        let ry = u.geom0.w;
+        let D = max(u.geom1.x, 180.0);
+        let sx = px.x - cx;
+        let sy = px.y - cy;
+
+        let crx = cos(rx);
+        let srx = sin(rx);
+        let cry = cos(ry);
+        let sry = sin(ry);
+
+        let ex = vec3<f32>(cry, 0.0, -sry);
+        let ey = vec3<f32>(sry * srx, crx, cry * srx);
+        let n  = vec3<f32>(sry * crx, -srx, cry * crx);
+
+        let denom = sx * n.x + sy * n.y + D * n.z;
+        if (abs(denom) <= 1e-4) {
+            fb_a[idx] = fb_b[idx];
+            return;
+        }
+        let t_ray = (D * n.z) / denom;
+        if (t_ray <= 0.05) {
+            fb_a[idx] = fb_b[idx];
+            return;
+        }
+        let hit = vec3<f32>(t_ray * sx, t_ray * sy, D * (t_ray - 1.0));
+        let u_loc = dot(hit, ex);
+        let v_loc = dot(hit, ey);
+        let src_x = cx + u_loc - 0.5;
+        let src_y = cy + v_loc - 0.5;
+        let wf = f32(u.width);
+        let hf = f32(u.height);
+        if (src_x < -0.5 || src_y < -0.5 || src_x > wf - 0.5 || src_y > hf - 0.5) {
+            fb_a[idx] = fb_b[idx];
+            return;
+        }
+        let x0 = clamp(i32(floor(src_x)), 0, i32(u.width) - 1);
+        let y0 = clamp(i32(floor(src_y)), 0, i32(u.height) - 1);
+        let x1 = min(x0 + 1, i32(u.width) - 1);
+        let y1 = min(y0 + 1, i32(u.height) - 1);
+        let fx = clamp(src_x - f32(x0), 0.0, 1.0);
+        let fy = clamp(src_y - f32(y0), 0.0, 1.0);
+
+        let c00 = fb_c[u32(y0) * u.width + u32(x0)];
+        let c10 = fb_c[u32(y0) * u.width + u32(x1)];
+        let c01 = fb_c[u32(y1) * u.width + u32(x0)];
+        let c11 = fb_c[u32(y1) * u.width + u32(x1)];
+        var col = mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
+
+        // Subtle angle-reactive VisionOS specular sheen across tilted surface
+        if (col.a > 1e-4) {
+            let tilt_mag = clamp(abs(srx) + abs(sry), 0.0, 1.0);
+            let diag = (u_loc * 0.0014 + v_loc * 0.0010) - (sry * 1.15 - srx * 0.85);
+            let band = exp(-diag * diag * 12.0) * tilt_mag * 0.14;
+            col = vec4<f32>(col.rgb + vec3<f32>(band * col.a), col.a);
+        }
+        fb_a[idx] = blend_over(col, fb_b[idx], u.blend);
+        return;
+    }
 }

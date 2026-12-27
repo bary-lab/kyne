@@ -9,7 +9,7 @@ Line-based declarative video script (or equivalent JSON Scene). `#` comments; `l
 - `cam [x=0] [y=0] [zoom=1.0] [rot=0] [shake=0]`
 
 ## Common Layer Props
-`x=PX y=PX scale=1 sx=1 sy=1 rot=DEG ax=0.5 ay=0.5 opacity=0..1 z=INT parent=ID mask=ID [invert_mask=true] t=S..E blur=PX backdrop_blur=PX blend=normal|add|screen|multiply|overlay|soft_light shadow=DX:DY:BLUR:HEX enter=KIND[:DUR] exit=KIND[:DUR]`
+`x=PX y=PX scale=1 sx=1 sy=1 rot=DEG rx=DEG ry=DEG [persp=1200] ax=0.5 ay=0.5 opacity=0..1 z=INT parent=ID mask=ID [invert_mask=true] t=S..E blur=PX backdrop_blur=PX blend=normal|add|screen|multiply|overlay|soft_light shadow=DX:DY:BLUR:HEX enter=KIND[:DUR] exit=KIND[:DUR]`
 Enter/Exit kinds: `fade|slide_up|slide_down|slide_left|slide_right|scale_pop|blur_in`.
 FILL: `#RRGGBB[AA]`, `linear(DEG,#A,#B[,#C@0.5])`, `radial(#CENTER,#EDGE)`.
 STROKE: `#HEX:WIDTH`.
@@ -33,7 +33,7 @@ STROKE: `#HEX:WIDTH`.
 
 ## Animation, Transitions & Audio
 - `anim ID.PROP FROM -> TO t=S..E [ease=linear|in_quad|out_quad|out_cubic|in_out_cubic|out_expo|out_back|in_out_sine|bezier(x1,y1,x2,y2)|spring(stiff,damp,mass)]`
-  Props: `x,y,scale,sx,sy,rot,opacity,blur,reveal,karaoke,trim_start,trim_end,arc,zoom,shake,exp,bloom`.
+  Props: `x,y,scale,sx,sy,rot,rx,ry,opacity,blur,reveal,karaoke,trim_start,trim_end,arc,zoom,shake,exp,bloom`.
 - `trans ID type=dissolve|wipe_left|wipe_right|wipe_up|slide_left|zoom_blur|radial|glitch t=S..E [layer=ID]`
 - `audio ID [src="f.wav"|synth=sub_hit|whoosh|chime|click|pad|pulse|riser|arp] [t=0] [dur=SEC] [freq=220] [vol=-6db] [pan=0] [fade=IN:OUT] [lowpass=HZ] [highpass=HZ]`
 

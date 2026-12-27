@@ -314,6 +314,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_perspective() -> f32 {
+    1200.0
+}
+
 fn estimate_text_box(
     content: &str,
     size: f32,
@@ -465,6 +469,12 @@ pub struct Transform2D {
     pub rotation_deg: f32,
     pub anchor_x: f32,
     pub anchor_y: f32,
+    #[serde(default)]
+    pub rot_x_deg: f32,
+    #[serde(default)]
+    pub rot_y_deg: f32,
+    #[serde(default = "default_perspective")]
+    pub perspective: f32,
 }
 
 impl Default for Transform2D {
@@ -477,6 +487,9 @@ impl Default for Transform2D {
             rotation_deg: 0.0,
             anchor_x: 0.5,
             anchor_y: 0.5,
+            rot_x_deg: 0.0,
+            rot_y_deg: 0.0,
+            perspective: 1200.0,
         }
     }
 }

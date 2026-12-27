@@ -104,12 +104,112 @@ pub fn render_frame_at_time(scene: &Scene, t: f32) -> FrameBuffer {
                 fp.a *= m;
             }
             composite_over(&mut fb, &fill_fb, ev_layer.layer.blend);
+        } else if ev_layer.layer.transform.rot_x_deg.abs() > 0.05
+            || ev_layer.layer.transform.rot_y_deg.abs() > 0.05
+        {
+            let mut flat_fb = FrameBuffer::new(fb.width, fb.height);
+            let mut unblended = ev_layer.clone();
+            unblended.layer.blend = BlendMode::Normal;
+            unblended.layer.backdrop_blur = 0.0;
+            render_evaluated_layer(&mut flat_fb, &unblended, t, scene_audio.as_deref());
+            composite_perspective_25d(
+                &mut fb,
+                &flat_fb,
+                ev_layer.world_transform.tx,
+                ev_layer.world_transform.ty,
+                ev_layer.layer.transform.rot_x_deg,
+                ev_layer.layer.transform.rot_y_deg,
+                ev_layer.layer.transform.perspective,
+                ev_layer.layer.blend,
+            );
         } else {
             render_evaluated_layer(&mut fb, ev_layer, t, scene_audio.as_deref());
         }
     }
 
     fb
+}
+
+#[allow(clippy::too_many_arguments)]
+fn composite_perspective_25d(
+    dst: &mut FrameBuffer,
+    src: &FrameBuffer,
+    cx: f32,
+    cy: f32,
+    rx_deg: f32,
+    ry_deg: f32,
+    persp: f32,
+    blend: BlendMode,
+) {
+    let w = dst.width as usize;
+    let h = dst.height as usize;
+    let wf = w as f32;
+    let hf = h as f32;
+    let d = persp.max(180.0);
+    let rx = rx_deg.to_radians();
+    let ry = ry_deg.to_radians();
+    let (srx, crx) = rx.sin_cos();
+    let (sry, cry) = ry.sin_cos();
+    let ex = (cry, 0.0, -sry);
+    let ey = (sry * srx, crx, cry * srx);
+    let n = (sry * crx, -srx, cry * crx);
+    let tilt_mag = (srx.abs() + sry.abs()).clamp(0.0, 1.0);
+
+    for y in 0..h {
+        let sy = (y as f32 + 0.5) - cy;
+        for x in 0..w {
+            let sx = (x as f32 + 0.5) - cx;
+            let denom = sx * n.0 + sy * n.1 + d * n.2;
+            if denom.abs() <= 1e-4 {
+                continue;
+            }
+            let t_ray = (d * n.2) / denom;
+            if t_ray <= 0.05 {
+                continue;
+            }
+            let hx = t_ray * sx;
+            let hy = t_ray * sy;
+            let hz = d * (t_ray - 1.0);
+            let u_loc = hx * ex.0 + hy * ex.1 + hz * ex.2;
+            let v_loc = hx * ey.0 + hy * ey.1 + hz * ey.2;
+            let src_x = cx + u_loc - 0.5;
+            let src_y = cy + v_loc - 0.5;
+            if src_x < -0.5 || src_y < -0.5 || src_x > wf - 0.5 || src_y > hf - 0.5 {
+                continue;
+            }
+            let x0 = (src_x.floor() as i32).clamp(0, w as i32 - 1) as usize;
+            let y0 = (src_y.floor() as i32).clamp(0, h as i32 - 1) as usize;
+            let x1 = (x0 + 1).min(w - 1);
+            let y1 = (y0 + 1).min(h - 1);
+            let fx = (src_x - x0 as f32).clamp(0.0, 1.0);
+            let fy = (src_y - y0 as f32).clamp(0.0, 1.0);
+
+            let c00 = src.pixels[y0 * w + x0];
+            let c10 = src.pixels[y0 * w + x1];
+            let c01 = src.pixels[y1 * w + x0];
+            let c11 = src.pixels[y1 * w + x1];
+            let ix0 = (1.0 - fx) * (1.0 - fy);
+            let ix1 = fx * (1.0 - fy);
+            let iy0 = (1.0 - fx) * fy;
+            let iy1 = fx * fy;
+            let mut col = LinearRgba::new(
+                c00.r * ix0 + c10.r * ix1 + c01.r * iy0 + c11.r * iy1,
+                c00.g * ix0 + c10.g * ix1 + c01.g * iy0 + c11.g * iy1,
+                c00.b * ix0 + c10.b * ix1 + c01.b * iy0 + c11.b * iy1,
+                c00.a * ix0 + c10.a * ix1 + c01.a * iy0 + c11.a * iy1,
+            );
+            if col.a <= 1e-4 {
+                continue;
+            }
+            let diag = (u_loc * 0.0014 + v_loc * 0.0010) - (sry * 1.15 - srx * 0.85);
+            let band = (-diag * diag * 12.0).exp() * tilt_mag * 0.14 * col.a;
+            col.r += band;
+            col.g += band;
+            col.b += band;
+            let idx = y * w + x;
+            dst.pixels[idx] = col.blend_over(dst.pixels[idx], blend);
+        }
+    }
 }
 
 /// Render a list of frame indices in parallel using `std::thread::scope`.

@@ -500,6 +500,15 @@ fn apply_tracks_to_layer(tracks: &[AnimTrack], t: f32, layer: &mut Layer) {
     if let Some(v) = eval_property_tracks(tracks, &id, "rot", t) {
         layer.transform.rotation_deg = v;
     }
+    if let Some(v) = eval_property_tracks(tracks, &id, "rx", t) {
+        layer.transform.rot_x_deg = v.clamp(-85.0, 85.0);
+    }
+    if let Some(v) = eval_property_tracks(tracks, &id, "ry", t) {
+        layer.transform.rot_y_deg = v.clamp(-85.0, 85.0);
+    }
+    if let Some(v) = eval_property_tracks(tracks, &id, "persp", t) {
+        layer.transform.perspective = v.clamp(180.0, 10_000.0);
+    }
     if let Some(v) = eval_property_tracks(tracks, &id, "opacity", t) {
         layer.opacity = v.clamp(0.0, 1.0);
     }

@@ -846,6 +846,42 @@ impl GpuRenderer {
                 u2.geom0[0] = 2.0;
                 u2.geom0[1] = if ev.layer.invert_mask { 1.0 } else { 0.0 };
                 passes.push(u2);
+            } else if ev.layer.transform.rot_x_deg.abs() > 0.05
+                || ev.layer.transform.rot_y_deg.abs() > 0.05
+            {
+                // 3-step Zero-VRAM 2.5D Perspective Homography (works on video, rect, text, chart, everything!)
+                let mut u0 = self.base_uniform(30);
+                u0.geom0[0] = 0.0; // save fb_a -> fb_b & clear fb_a
+                passes.push(u0);
+
+                let mut f_clean = ev.clone();
+                f_clean.layer.blend = BlendMode::Normal;
+                f_clean.layer.backdrop_blur = 0.0;
+                let pre = pre_rasterized.remove(&idx);
+                self.record_layer(
+                    &f_clean,
+                    t,
+                    passes,
+                    overlay_chunks,
+                    overlay_total_bytes,
+                    pre,
+                    scene_audio.as_deref(),
+                );
+
+                let mut u1 = self.base_uniform(30);
+                u1.geom0[0] = 1.0; // copy flat layer fb_a -> fb_c
+                passes.push(u1);
+
+                let mut u2 = self.base_uniform(31);
+                u2.blend = blend_to_u32(ev.layer.blend);
+                u2.geom0 = [
+                    ev.world_transform.tx,
+                    ev.world_transform.ty,
+                    ev.layer.transform.rot_x_deg.to_radians(),
+                    ev.layer.transform.rot_y_deg.to_radians(),
+                ];
+                u2.geom1[0] = ev.layer.transform.perspective.max(180.0);
+                passes.push(u2);
             } else {
                 let pre = pre_rasterized.remove(&idx);
                 self.record_layer(

@@ -643,3 +643,16 @@
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.04 MiB` (`1,093,872 B`)**, **`kyne` = `2.43 MiB` (`2,545,920 B`, +48 B!)**.
   - Visual Audit (`read_file` on `v34_matte_demo.png`): live hardware-decoded 3D Swiss Chronometer video cleanly visible inside giant `"KYNE"` typography + liquid animated 4-point `mesh` aurora inside `"TRACK MATTE"` with razor-sharp antialiased glyph edges!
 - **Next-Round Plan (`v3.5.0`)**: **True 2.5D Perspective Card Tilt (`rx=DEG`, `ry=DEG`, `persp=PX`) & Angle-Reactive Specular Sheen** on Metal GPU & CPU — enabling Apple Keynote / VisionOS 3D card flips, floating perspective UI dashboards, and tilted video players via exact inverse homography!
+
+---
+
+## `v3.5.0` — True 2.5D Perspective Homography (`rx`, `ry`, `persp`) & VisionOS Specular Sheen (GPU + CPU)
+- **Changes**:
+  - Extended `Transform2D` with animatable `rot_x_deg` (`rx`), `rot_y_deg` (`ry`), and `perspective` (`persp`, default `1200 px`) across `kyne-core` (`scene.rs`, `dsl.rs`, `motion.rs`, `spec.rs` — `KYNE_SPEC` stays strictly `< 1,000` tokens!).
+  - Implemented **GPU-Native 3-Step Zero-VRAM 2.5D Perspective Homography (`mode == 31u` in `shader.wgsl` & `kyne-gpu/src/lib.rs`)** using exact closed-form 3D ray-plane intersection + bilinear filtering + dynamic angle-reactive VisionOS specular light glare across ANY layer type (`video`, `rect`, `text`, `chart`, `mesh`, `svg`, `seq`), plus identical CPU parity in `kyne-cpu::compositor::composite_perspective_25d`.
+  - Added `chaos_perspective_25d_tilt_cpu_and_gpu` verifying true trapezoidal foreshortening on BOTH CPU and Metal GPU.
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` (**45/45 passed**), `cargo test -p kyne-cli --no-default-features` (**17/17 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.04 MiB` (`1,093,888 B`)**, **`kyne` = `2.44 MiB` (`2,562,448 B`)**.
+  - Visual Audit (`read_file` on `v35_tilt_demo.png`, 6-frame Contact Sheet rendered in `591.7 ms`): live hardware-decoded 3D Swiss Chronometer video player smoothly pivoting from `ry=-28°, rx=+16°` to `ry=+24°, rx=-8°` with razor-sharp foreshortening and gliding VisionOS specular glare above a scrolling 3D perspective floor grid!
+- **Next-Round Plan (`v3.6.0`)**: **Zero-Chromium Embedded Live Preview Server (`kyne studio <script.kyne> [--port 4173]`)** — pure-Rust stdlib TCP HTTP + SSE hot-reload interactive timeline UI embedded right inside the `2.4 MB` binary (play/pause/scrub, instant GPU frame streaming, live `.kyne` file watcher, and one-click `Eval QC` overlay)!

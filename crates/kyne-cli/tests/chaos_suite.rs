@@ -739,3 +739,41 @@ fn chaos_track_matte_masking_cpu_and_gpu() {
         );
     }
 }
+
+#[test]
+fn chaos_perspective_25d_tilt_cpu_and_gpu() {
+    // ry=+32° brings the RIGHT edge closer to the viewer (taller!) and pushes the LEFT edge farther (shorter!)
+    let scene = parse_scene(
+        r#"
+        canvas 640x360 @30 dur=1.0 bg=#000000
+        rect tilted x=320 y=180 w=300 h=180 r=16 fill=#38BDF8 ry=32 persp=600
+        "#,
+    )
+    .expect("2.5D tilted scene parses");
+
+    fn column_height(rgba: &[u8], x: usize) -> usize {
+        (0..360)
+            .filter(|&y| rgba[(y * 640 + x) * 4 + 2] > 100)
+            .count()
+    }
+
+    let cpu_rgba = render_frame(&scene, 0).to_rgba8_bytes();
+    let left_h = column_height(&cpu_rgba, 220);
+    let right_h = column_height(&cpu_rgba, 420);
+    assert!(
+        right_h > left_h + 20,
+        "CPU 2.5D foreshortening expected right_h ({right_h}) > left_h ({left_h}) + 20"
+    );
+
+    #[cfg(feature = "gpu")]
+    {
+        let mut gpu = kyne_gpu::GpuRenderer::new(640, 360).expect("GPU init");
+        let gpu_rgba = gpu.render_frame_rgba8(&scene, 0).expect("GPU 2.5D render");
+        let g_left = column_height(&gpu_rgba, 220);
+        let g_right = column_height(&gpu_rgba, 420);
+        assert!(
+            g_right > g_left + 20,
+            "GPU 2.5D foreshortening expected g_right ({g_right}) > g_left ({g_left}) + 20"
+        );
+    }
+}
