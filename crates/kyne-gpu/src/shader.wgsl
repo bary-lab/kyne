@@ -1215,4 +1215,89 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         fb_a[idx] = blend_over(col, fb_b[idx], u.blend);
         return;
     }
+
+    if (u.mode == 32u) {
+        // Save outgoing Scene A (fb_a) -> fb_accum for zero-conflict two-scene transitions
+        fb_accum[idx] = fb_a[idx];
+        return;
+    }
+
+    if (u.mode == 33u) {
+        // True Two-Scene Cinema Transition: outgoing Scene A (fb_accum) -> incoming Scene B (fb_c) -> fb_a
+        // extra.x = kind (0=crossfade, 1=wipe_left, 2=wipe_right, 3=wipe_up, 4=slide_left, 5=zoom_in)
+        // extra.y = raw progress in [0, 1]
+        let kind = u32(u.extra.x);
+        let rt = clamp(u.extra.y, 0.0, 1.0);
+        let p = select(
+            1.0 - pow(-2.0 * rt + 2.0, 3.0) * 0.5,
+            4.0 * rt * rt * rt,
+            rt < 0.5,
+        );
+        let feather = 0.035;
+        if (kind == 0u) {
+            fb_a[idx] = mix(fb_accum[idx], fb_c[idx], p);
+        } else if (kind == 1u) {
+            let edge = 1.0 - p * (1.0 + 2.0 * feather) + feather;
+            let m = smoothstep(edge - feather, edge + feather, uv.x);
+            fb_a[idx] = mix(fb_accum[idx], fb_c[idx], m);
+        } else if (kind == 2u) {
+            let edge = p * (1.0 + 2.0 * feather) - feather;
+            let m = 1.0 - smoothstep(edge - feather, edge + feather, uv.x);
+            fb_a[idx] = mix(fb_accum[idx], fb_c[idx], m);
+        } else if (kind == 3u) {
+            let edge = 1.0 - p * (1.0 + 2.0 * feather) + feather;
+            let m = smoothstep(edge - feather, edge + feather, uv.y);
+            fb_a[idx] = mix(fb_accum[idx], fb_c[idx], m);
+        } else if (kind == 4u) {
+            // Slide-Left: Scene A pushes off left, Scene B slides in from right
+            let split = 1.0 - p;
+            if (uv.x < split) {
+                let fx = clamp((uv.x + p) * dims.x - 0.5, 0.0, dims.x - 1.0);
+                let x0 = u32(floor(fx));
+                let x1 = min(x0 + 1u, u.width - 1u);
+                let tx = fx - f32(x0);
+                let row = gid.y * u.width;
+                fb_a[idx] = mix(fb_accum[row + x0], fb_accum[row + x1], tx);
+            } else {
+                let fx = clamp((uv.x - split) * dims.x - 0.5, 0.0, dims.x - 1.0);
+                let x0 = u32(floor(fx));
+                let x1 = min(x0 + 1u, u.width - 1u);
+                let tx = fx - f32(x0);
+                let row = gid.y * u.width;
+                fb_a[idx] = mix(fb_c[row + x0], fb_c[row + x1], tx);
+            }
+        } else if (kind == 5u) {
+            // Zoom-In cinema transition: Scene A zooms past camera while Scene B settles in
+            let inv_sa = 1.0 / (1.0 + 0.36 * p);
+            let inv_sb = 1.0 / (0.80 + 0.20 * p);
+            let uva = clamp((uv - vec2<f32>(0.5)) * inv_sa + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+            let uvb = clamp((uv - vec2<f32>(0.5)) * inv_sb + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+
+            let fxa = clamp(uva.x * dims.x - 0.5, 0.0, dims.x - 1.0);
+            let fya = clamp(uva.y * dims.y - 0.5, 0.0, dims.y - 1.0);
+            let ax0 = u32(floor(fxa));
+            let ay0 = u32(floor(fya));
+            let ax1 = min(ax0 + 1u, u.width - 1u);
+            let ay1 = min(ay0 + 1u, u.height - 1u);
+            let ca = mix(
+                mix(fb_accum[ay0 * u.width + ax0], fb_accum[ay0 * u.width + ax1], fxa - f32(ax0)),
+                mix(fb_accum[ay1 * u.width + ax0], fb_accum[ay1 * u.width + ax1], fxa - f32(ax0)),
+                fya - f32(ay0),
+            );
+
+            let fxb = clamp(uvb.x * dims.x - 0.5, 0.0, dims.x - 1.0);
+            let fyb = clamp(uvb.y * dims.y - 0.5, 0.0, dims.y - 1.0);
+            let bx0 = u32(floor(fxb));
+            let by0 = u32(floor(fyb));
+            let bx1 = min(bx0 + 1u, u.width - 1u);
+            let by1 = min(by0 + 1u, u.height - 1u);
+            let cb = mix(
+                mix(fb_c[by0 * u.width + bx0], fb_c[by0 * u.width + bx1], fxb - f32(bx0)),
+                mix(fb_c[by1 * u.width + bx0], fb_c[by1 * u.width + bx1], fxb - f32(bx0)),
+                fyb - f32(by0),
+            );
+            fb_a[idx] = mix(ca, cb, p);
+        }
+        return;
+    }
 }

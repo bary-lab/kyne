@@ -1,3 +1,4 @@
+use crate::code::CodeLanguage;
 use crate::color::{BlendMode, Fill, Rgba8};
 use serde::{Deserialize, Serialize};
 
@@ -118,7 +119,8 @@ impl Scene {
                 | LayerKind::Particles { w, h, .. }
                 | LayerKind::Grid { w, h, .. }
                 | LayerKind::MeshGradient { w, h, .. }
-                | LayerKind::AudioViz { w, h, .. } => (*w, *h),
+                | LayerKind::AudioViz { w, h, .. }
+                | LayerKind::CodeBlock { w, h, .. } => (*w, *h),
                 LayerKind::Circle { radius, .. } => (*radius * 2.0, *radius * 2.0),
                 LayerKind::Line { x2, y2, .. } => (
                     (*x2 - l.transform.x).abs().max(2.0),
@@ -786,6 +788,34 @@ pub enum LayerKind {
         mirror: bool,
         gain: f32,
     },
+    CodeBlock {
+        code: String,
+        #[serde(default)]
+        lang: CodeLanguage,
+        #[serde(default)]
+        title: Option<String>,
+        w: f32,
+        h: f32,
+        size: f32,
+        radius: f32,
+        bg: Fill,
+        #[serde(default)]
+        stroke: Option<Stroke>,
+        #[serde(default = "default_one")]
+        type_progress: f32,
+        #[serde(default = "default_true")]
+        cursor: bool,
+        #[serde(default = "default_true")]
+        line_numbers: bool,
+        #[serde(default = "default_true")]
+        chrome: bool,
+        #[serde(default)]
+        focus_lines: Option<String>,
+        #[serde(default)]
+        diff: bool,
+        #[serde(default)]
+        diff_lines: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -898,9 +928,25 @@ pub enum TransitionKind {
     WipeRight,
     WipeUp,
     SlideLeft,
+    ZoomIn,
     ZoomBlur,
     Radial,
     Glitch,
+}
+
+impl TransitionKind {
+    /// Returns true for true two-scene (outgoing A -> incoming B) composited cinema transitions.
+    pub fn is_two_scene(self) -> bool {
+        matches!(
+            self,
+            Self::Dissolve
+                | Self::WipeLeft
+                | Self::WipeRight
+                | Self::WipeUp
+                | Self::SlideLeft
+                | Self::ZoomIn
+        )
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -910,6 +956,15 @@ pub struct Transition {
     pub start: f32,
     pub end: f32,
     pub target: Option<String>,
+    #[serde(default)]
+    pub cut: Option<f32>,
+}
+
+impl Transition {
+    #[inline]
+    pub fn cut_time(&self) -> f32 {
+        self.cut.unwrap_or((self.start + self.end) * 0.5)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

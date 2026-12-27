@@ -166,6 +166,16 @@ fn parse_script_into(
             "text" => scene.layers.push(parse_text(&tokens[1..], line_no)?),
             "svg" => scene.layers.push(parse_svg(&tokens[1..], line_no)?),
             "lottie" => scene.layers.push(parse_lottie(&tokens[1..], base_dir, line_no)?),
+            "code_block" | "code" => {
+                scene
+                    .layers
+                    .push(parse_code_block(&tokens[1..], base_dir, false, line_no)?)
+            }
+            "code_diff" => {
+                scene
+                    .layers
+                    .push(parse_code_block(&tokens[1..], base_dir, true, line_no)?)
+            }
             "poly" | "star" => scene.layers.push(parse_poly(&tokens[1..], line_no)?),
             "image" => scene.layers.push(parse_image(&tokens[1..], line_no)?),
             "seq" => scene.layers.push(parse_seq(&tokens[1..], line_no)?),
@@ -184,7 +194,7 @@ fn parse_script_into(
             }
             "anim" => scene.animations.push(parse_anim(&tokens[1..], line_no)?),
             "react" => scene.reactions.push(parse_react(&tokens[1..], line_no)?),
-            "trans" => scene.transitions.push(parse_trans(&tokens[1..], line_no)?),
+            "trans" | "transition" => scene.transitions.push(parse_trans(&tokens[1..], line_no)?),
             "audio" => scene.audio.push(parse_audio(&tokens[1..], line_no)?),
             "subtitles" | "subs" | "captions" => {
                 parse_subtitles_directive(&tokens[1..], base_dir, scene, line_no)?;
@@ -1705,23 +1715,183 @@ pub fn parse_easing(raw: &str) -> Result<Easing, String> {
     }
 }
 
+fn parse_code_block(
+    tokens: &[String],
+    base_dir: Option<&Path>,
+    default_diff: bool,
+    line: usize,
+) -> Result<Layer, ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let id = pos.first().copied().unwrap_or("code");
+    let lang = kv
+        .get("lang")
+        .map(|v| crate::code::CodeLanguage::parse(v))
+        .unwrap_or(crate::code::CodeLanguage::Rust);
+    let title = kv.get("title").map(|s| (*s).to_string());
+    let w = f32_kv(&kv, "w", 1040.0).map_err(|message| ParseError { line, message })?;
+    let h = f32_kv(&kv, "h", 520.0).map_err(|message| ParseError { line, message })?;
+    let size = f32_kv(&kv, "size", 24.0).map_err(|message| ParseError { line, message })?;
+    let radius = f32_kv(&kv, "r", 22.0).map_err(|message| ParseError { line, message })?;
+    let bg = kv
+        .get("bg")
+        .or_else(|| kv.get("fill"))
+        .and_then(|v| Fill::parse(v))
+        .unwrap_or_else(|| Fill::solid(Rgba8::new(10, 16, 30, 238)));
+    let stroke = kv
+        .get("stroke")
+        .and_then(|v| parse_stroke(v))
+        .or(Some(Stroke {
+            color: Rgba8::new(148, 163, 184, 72),
+            width: 1.5,
+        }));
+    let type_progress = f32_kv(&kv, "type_progress", 1.0)
+        .map_err(|message| ParseError { line, message })?
+        .clamp(0.0, 1.0);
+    let cursor = kv
+        .get("cursor")
+        .map(|v| *v != "false" && *v != "0")
+        .unwrap_or(true);
+    let line_numbers = kv
+        .get("lines")
+        .or_else(|| kv.get("line_numbers"))
+        .map(|v| *v != "false" && *v != "0")
+        .unwrap_or(true);
+    let chrome = kv
+        .get("chrome")
+        .map(|v| *v != "false" && *v != "0")
+        .unwrap_or(true);
+    let focus_lines = kv
+        .get("focus_lines")
+        .or_else(|| kv.get("focus"))
+        .map(|s| (*s).to_string());
+    let diff = kv
+        .get("diff")
+        .map(|v| *v == "true" || *v == "1")
+        .unwrap_or(default_diff);
+    let diff_lines = kv.get("diff_lines").map(|s| (*s).to_string());
+
+    let code = if let Some(inline) = kv.get("code") {
+        (*inline).to_string()
+    } else if let Some(src) = kv.get("src") {
+        let p = Path::new(src);
+        let resolved = if p.is_absolute() {
+            p.to_path_buf()
+        } else if let Some(dir) = base_dir {
+            let cand = dir.join(p);
+            if cand.exists() { cand } else { p.to_path_buf() }
+        } else {
+            p.to_path_buf()
+        };
+        std::fs::read_to_string(&resolved).map_err(|e| ParseError {
+            line,
+            message: format!("failed to read code src `{}`: {e}", resolved.display()),
+        })?
+    } else if let Some(inline) = pos.get(1) {
+        (*inline).to_string()
+    } else {
+        String::new()
+    };
+
+    let mut layer = Layer::new(
+        id,
+        LayerKind::CodeBlock {
+            code,
+            lang,
+            title,
+            w,
+            h,
+            size,
+            radius,
+            bg,
+            stroke,
+            type_progress,
+            cursor,
+            line_numbers,
+            chrome,
+            focus_lines,
+            diff,
+            diff_lines,
+        },
+    );
+    apply_common_layer_attrs(&mut layer, &kv, line)?;
+    Ok(layer)
+}
+
+fn parse_trans_kind(raw: &str) -> Option<TransitionKind> {
+    match raw.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+        "dissolve" | "crossfade" | "fade" => Some(TransitionKind::Dissolve),
+        "wipe_left" => Some(TransitionKind::WipeLeft),
+        "wipe_right" => Some(TransitionKind::WipeRight),
+        "wipe_up" => Some(TransitionKind::WipeUp),
+        "slide_left" => Some(TransitionKind::SlideLeft),
+        "zoom_in" => Some(TransitionKind::ZoomIn),
+        "zoom_blur" => Some(TransitionKind::ZoomBlur),
+        "radial" => Some(TransitionKind::Radial),
+        "glitch" => Some(TransitionKind::Glitch),
+        _ => None,
+    }
+}
+
+fn parse_secs(raw: &str) -> Option<f32> {
+    raw.trim().trim_end_matches('s').parse::<f32>().ok()
+}
+
 fn parse_trans(tokens: &[String], line: usize) -> Result<Transition, ParseError> {
     let (pos, kv) = parse_kv(tokens);
+
+    // Ergonomic multi-scene syntax: `transition crossfade|wipe-left|wipe-up|zoom-in|slide-left 0.8s at 3.0s`
+    if let Some(first) = pos.first().copied()
+        && let Some(kind) = parse_trans_kind(first)
+        && !kv.contains_key("type")
+    {
+        let mut dur = 0.6f32;
+        let mut at_time: Option<f32> = kv.get("at").and_then(|v| parse_secs(v));
+        if let Some(d_kv) = kv.get("dur").and_then(|v| parse_secs(v)) {
+            dur = d_kv.max(0.05);
+        }
+        let mut idx = 1usize;
+        while idx < pos.len() {
+            if pos[idx].eq_ignore_ascii_case("at") {
+                if let Some(v) = pos.get(idx + 1).and_then(|s| parse_secs(s)) {
+                    at_time = Some(v);
+                }
+                idx += 2;
+                continue;
+            }
+            if let Some(v) = parse_secs(pos[idx]) {
+                dur = v.max(0.05);
+            }
+            idx += 1;
+        }
+        let (start, end, cut) = if let Some(r) = kv.get("t") {
+            let (s, e) = parse_range(r).map_err(|message| ParseError { line, message })?;
+            (s, e, Some((s + e) * 0.5))
+        } else {
+            let c = at_time.unwrap_or(dur * 0.5);
+            let half = dur * 0.5;
+            ((c - half).max(0.0), c + half, Some(c))
+        };
+        let target = kv.get("layer").or_else(|| kv.get("to")).map(|s| (*s).to_string());
+        return Ok(Transition {
+            id: format!("trans_{line}"),
+            kind,
+            start,
+            end,
+            target,
+            cut,
+        });
+    }
+
     let id = pos.first().copied().unwrap_or("trans").to_string();
-    let kind = match kv.get("type").copied().unwrap_or("dissolve") {
-        "wipe_left" => TransitionKind::WipeLeft,
-        "wipe_right" => TransitionKind::WipeRight,
-        "wipe_up" => TransitionKind::WipeUp,
-        "slide_left" => TransitionKind::SlideLeft,
-        "zoom_blur" => TransitionKind::ZoomBlur,
-        "radial" => TransitionKind::Radial,
-        "glitch" => TransitionKind::Glitch,
-        _ => TransitionKind::Dissolve,
-    };
+    let kind = kv
+        .get("type")
+        .and_then(|v| parse_trans_kind(v))
+        .unwrap_or(TransitionKind::Dissolve);
     let (start, end) = match kv.get("t") {
         Some(r) => parse_range(r).map_err(|message| ParseError { line, message })?,
         None => (0.0, 0.5),
     };
+    let cut = kv.get("at").and_then(|v| parse_secs(v));
     let target = kv.get("layer").or_else(|| kv.get("to")).map(|s| (*s).to_string());
     Ok(Transition {
         id,
@@ -1729,6 +1899,7 @@ fn parse_trans(tokens: &[String], line: usize) -> Result<Transition, ParseError>
         start,
         end,
         target,
+        cut,
     })
 }
 

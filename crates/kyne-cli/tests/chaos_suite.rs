@@ -1906,3 +1906,196 @@ fn chaos_showcase_09_lottie_lut_reel_cpu_and_gpu() {
         assert!(gpu_lit > 4_000, "Showcase 09 GPU render unexpectedly dark: {gpu_lit}");
     }
 }
+
+#[test]
+fn chaos_code_block_typing_spotlight_and_diff_cpu_and_gpu() {
+    let script = r#"
+        canvas 640x360 @30 dur=2.0 bg=#060A14
+        code_block typing lang=rust title="main.rs" x=320 y=180 w=580 h=290 size=18 type_progress=0.15 cursor=true code="pub fn main() {\n    let fps = 220;\n    println!(\"fast {fps}\");\n}" t=0.0..1.0
+        anim typing.type_progress 0.15 -> 1.0 t=0.0..0.9 ease=linear
+        code_diff refactor lang=bash title="ci.diff" x=320 y=180 w=580 h=290 size=18 type_progress=1.0 cursor=true focus_lines="2..2" code="- npm install remotion\n+ kyne render launch.kyne -o out.mp4\n  echo done" t=1.0..2.0
+    "#;
+    let scene = parse_scene(script).expect("code_block + code_diff scene parses");
+
+    // 1. Typing progression: f=2 (early) vs f=27 (fully typed) must show substantial new syntax pixels
+    let cpu_early = render_frame(&scene, 2).to_rgba8_bytes();
+    let cpu_typed = render_frame(&scene, 27).to_rgba8_bytes();
+    let bright_count = |rgba: &[u8]| -> usize {
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] > 110 || px[1] > 110 || px[2] > 140)
+            .count()
+    };
+    assert!(
+        bright_count(&cpu_typed) > bright_count(&cpu_early) + 500,
+        "code typing should progressively reveal syntax glyphs: early={}, typed={}",
+        bright_count(&cpu_early),
+        bright_count(&cpu_typed)
+    );
+
+    // 2. Code Diff emerald (+) & coral (-) highlights visible in second half (f=45)
+    let cpu_diff = render_frame(&scene, 45).to_rgba8_bytes();
+    let emerald_px = cpu_diff
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[1] > px[0].saturating_add(40) && px[1] > 140)
+        .count();
+    let coral_px = cpu_diff
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] > px[1].saturating_add(40) && px[0] > 110)
+        .count();
+    assert!(emerald_px > 40, "expected emerald `+` diff highlight pixels, got {emerald_px}");
+    assert!(coral_px > 20, "expected coral `-` diff highlight pixels, got {coral_px}");
+
+    // 3. CPU vs GPU parity for both typing & diff frames
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(640, 360) {
+        let gpu_typed = gpu.render_frame_rgba8(&scene, 27).expect("GPU code typing");
+        let gpu_diff = gpu.render_frame_rgba8(&scene, 45).expect("GPU code diff");
+        for (label, c_buf, g_buf) in [("typed", &cpu_typed, &gpu_typed), ("diff", &cpu_diff, &gpu_diff)] {
+            let mut err_sum = 0u64;
+            for (c, g) in c_buf.as_chunks::<4>().0.iter().zip(g_buf.as_chunks::<4>().0.iter()) {
+                err_sum += (c[0] as i32 - g[0] as i32).unsigned_abs() as u64
+                    + (c[1] as i32 - g[1] as i32).unsigned_abs() as u64
+                    + (c[2] as i32 - g[2] as i32).unsigned_abs() as u64;
+            }
+            let mean_err = err_sum as f64 / (640.0 * 360.0 * 3.0);
+            assert!(
+                mean_err < 6.0,
+                "CPU vs GPU code_block `{label}` parity drifted: mean_err={mean_err:.2}"
+            );
+        }
+    }
+}
+
+#[test]
+fn chaos_cinema_two_scene_transitions_all_five_modes_cpu_and_gpu() {
+    for mode in ["crossfade", "wipe-left", "wipe-up", "slide-left", "zoom-in"] {
+        let script = format!(
+            r#"
+            canvas 240x136 @30 dur=2.0 bg=#000000
+            rect scene_a x=120 y=68 w=240 h=136 fill=#0EA5E9 t=0.0..1.0
+            rect badge_a x=80 y=68 w=70 h=50 r=8 fill=#FFFFFF t=0.0..1.0
+            rect scene_b x=120 y=68 w=240 h=136 fill=#F97316 t=1.0..2.0
+            rect badge_b x=160 y=68 w=70 h=50 r=8 fill=#111827 t=1.0..2.0
+            transition {mode} 0.8s at 1.0s
+            "#
+        );
+        let scene = parse_scene(&script).unwrap_or_else(|e| panic!("mode {mode} failed to parse: {e}"));
+        assert_eq!(scene.transitions.len(), 1);
+
+        let f_before = render_frame(&scene, 5).to_rgba8_bytes();
+        let f_mid = render_frame(&scene, 30).to_rgba8_bytes();
+        let f_after = render_frame(&scene, 55).to_rgba8_bytes();
+
+        let l1 = |a: &[u8], b: &[u8]| -> u64 {
+            a.iter()
+                .zip(b.iter())
+                .map(|(&x, &y)| (x as i32 - y as i32).unsigned_abs() as u64)
+                .sum()
+        };
+        assert!(
+            l1(&f_mid, &f_before) > 200_000 && l1(&f_mid, &f_after) > 200_000,
+            "transition `{mode}` midpoint should blend Scene A and Scene B (diff_a={}, diff_b={})",
+            l1(&f_mid, &f_before),
+            l1(&f_mid, &f_after)
+        );
+
+        // Directional spatial checks on wipe-left and wipe-up at exact 50% midpoint
+        if mode == "wipe-left" {
+            let left_px = &f_mid[(68 * 240 + 20) * 4..][..4];
+            let right_px = &f_mid[(68 * 240 + 220) * 4..][..4];
+            assert!(
+                left_px[2] > left_px[0] + 80 && right_px[0] > right_px[2] + 80,
+                "wipe-left midpoint should show cyan left & orange right: left={left_px:?}, right={right_px:?}"
+            );
+        } else if mode == "wipe-up" {
+            let top_px = &f_mid[(16 * 240 + 20) * 4..][..4];
+            let bot_px = &f_mid[(120 * 240 + 20) * 4..][..4];
+            assert!(
+                top_px[2] > top_px[0] + 80 && bot_px[0] > bot_px[2] + 80,
+                "wipe-up midpoint should show cyan top & orange bottom: top={top_px:?}, bot={bot_px:?}"
+            );
+        }
+
+        #[cfg(feature = "gpu")]
+        if let Some(mut gpu) = try_gpu(240, 136) {
+            let g_mid = gpu.render_frame_rgba8(&scene, 30).expect("GPU transition mid");
+            let mut err_sum = 0u64;
+            for (c, g) in f_mid.as_chunks::<4>().0.iter().zip(g_mid.as_chunks::<4>().0.iter()) {
+                err_sum += (c[0] as i32 - g[0] as i32).unsigned_abs() as u64
+                    + (c[1] as i32 - g[1] as i32).unsigned_abs() as u64
+                    + (c[2] as i32 - g[2] as i32).unsigned_abs() as u64;
+            }
+            let mean_err = err_sum as f64 / (240.0 * 136.0 * 3.0);
+            assert!(
+                mean_err < 8.0,
+                "CPU vs GPU transition `{mode}` parity drifted: mean_err={mean_err:.2}"
+            );
+        }
+    }
+}
+
+#[test]
+fn chaos_showcase_10_code_typing_transitions_cpu_and_gpu() {
+    let script_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/10_code_typing_transitions_reel.kyne");
+    let scene = parse_scene_from_path(&script_path).expect("Showcase 10 parses cleanly");
+    assert_eq!(scene.canvas.width, 1920);
+    assert_eq!(scene.canvas.height, 1080);
+    assert!(
+        scene
+            .layers
+            .iter()
+            .any(|l| matches!(l.kind, kyne_core::LayerKind::CodeBlock { .. })),
+        "Showcase 10 must include code_block/code_diff layers"
+    );
+    assert!(
+        scene
+            .transitions
+            .iter()
+            .any(|tr| tr.kind == kyne_core::TransitionKind::WipeLeft),
+        "Showcase 10 must include wipe-left cinema transition"
+    );
+
+    let (report, _) = evaluate_and_autofix(&scene, false);
+    assert!(
+        report.passed,
+        "Showcase 10 failed eval QC: {:?}",
+        report.issues
+    );
+
+    let mut small = scene.clone();
+    small.reframe(320, 180);
+    for fi in [30u32, 209u32, 280u32] {
+        let cpu_rgba = render_frame(&small, fi).to_rgba8_bytes();
+        let cpu_lit = cpu_rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] > 35 || px[1] > 35 || px[2] > 35)
+            .count();
+        assert!(
+            cpu_lit > 3_000,
+            "Showcase 10 CPU frame {fi} unexpectedly dark: {cpu_lit}"
+        );
+        #[cfg(feature = "gpu")]
+        if let Some(mut gpu) = try_gpu(320, 180) {
+            let gpu_rgba = gpu.render_frame_rgba8(&small, fi).expect("Showcase 10 GPU render");
+            let gpu_lit = gpu_rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[0] > 35 || px[1] > 35 || px[2] > 35)
+                .count();
+            assert!(
+                gpu_lit > 3_000,
+                "Showcase 10 GPU frame {fi} unexpectedly dark: {gpu_lit}"
+            );
+        }
+    }
+}

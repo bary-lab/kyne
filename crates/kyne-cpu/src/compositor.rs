@@ -1,13 +1,14 @@
 use crate::assets::{list_sequence_frames, load_cached_image};
 use crate::charts::draw_chart_layer;
 use crate::framebuffer::{FrameBuffer, blur_framebuffer};
-use crate::post::{apply_cpu_post_grade, apply_cpu_transitions};
+use crate::post::{apply_cpu_post_grade, apply_cpu_transitions, blend_two_scene_transition};
 use crate::video::load_video_frame_rgba8;
 use kyne_audio::{AudioBuffer, analyze_scene_beats_cached, mix_scene_audio_cached};
 use kyne_core::{
-    Affine2D, AudioVizStyle, BlendMode, EvaluatedFrame, EvaluatedLayer, Fill, FitMode, GridStyle,
-    LayerKind, LinearRgba, LottieGeometry, Rgba8, Scene, Shadow, Stroke, TextAlign, TextStagger,
-    evaluate_scene, evaluate_scene_with_audio, load_cached_lottie,
+    Affine2D, AudioVizStyle, BlendMode, CodeLanguage, DiffMark, EvaluatedFrame, EvaluatedLayer,
+    Fill, FitMode, GridStyle, LayerKind, LinearRgba, LottieGeometry, Rgba8, Scene, Shadow, Stroke,
+    TextAlign, TextStagger, Transition, count_code_chars, evaluate_scene,
+    evaluate_scene_with_audio, highlight_code, load_cached_lottie,
 };
 use kyne_vector::{
     CoverageMask, FillRule, Path, TextStyle, ellipse_path, layout_text, morph_svg_documents,
@@ -25,13 +26,34 @@ pub fn evaluate_scene_reactive(scene: &Scene, t: f32) -> EvaluatedFrame {
     }
 }
 
-/// Render a single frame at `frame_index`, including shutter-angle temporal motion blur when enabled.
+/// Return the active two-scene transition `(transition, raw_progress, t_a, t_b)` at time `t`, if any.
+pub fn active_two_scene_transition(scene: &Scene, t: f32) -> Option<(&Transition, f32, f32, f32)> {
+    for tr in &scene.transitions {
+        if !tr.kind.is_two_scene() {
+            continue;
+        }
+        if t >= tr.start && t <= tr.end && tr.end > tr.start + 1e-5 {
+            let raw_p = ((t - tr.start) / (tr.end - tr.start)).clamp(0.0, 1.0);
+            let cut = tr.cut_time();
+            let t_a = t.min((cut - 0.002).max(0.0));
+            let t_b = t.max((cut + 0.002).min(scene.canvas.duration));
+            return Some((tr, raw_p, t_a, t_b));
+        }
+    }
+    None
+}
+
+/// Render a single frame at `frame_index`, including two-scene cinema transitions & shutter motion blur.
 pub fn render_frame(scene: &Scene, frame_index: u32) -> FrameBuffer {
     let fps = scene.canvas.fps.max(1) as f32;
     let base_t = frame_index as f32 / fps;
     let samples = scene.canvas.effective_motion_samples();
 
-    let mut fb = if samples == 1 {
+    let mut fb = if let Some((tr, raw_p, t_a, t_b)) = active_two_scene_transition(scene, base_t) {
+        let fb_a = render_frame_at_time(scene, t_a);
+        let fb_b = render_frame_at_time(scene, t_b);
+        blend_two_scene_transition(&fb_a, &fb_b, tr.kind, raw_p)
+    } else if samples == 1 {
         render_frame_at_time(scene, base_t)
     } else {
         let shutter_dur = (scene.canvas.shutter_angle / 360.0) / fps;
@@ -378,6 +400,7 @@ fn estimate_layer_screen_bounds(
         }
         LayerKind::Svg { w, h, .. }
         | LayerKind::Lottie { w, h, .. }
+        | LayerKind::CodeBlock { w, h, .. }
         | LayerKind::Image { w, h, .. }
         | LayerKind::Sequence { w, h, .. }
         | LayerKind::Video { w, h, .. }
@@ -805,6 +828,49 @@ fn render_evaluated_layer(
                 local_t,
                 *speed,
                 *loop_anim,
+                opacity,
+                layer.blend,
+            );
+        }
+        LayerKind::CodeBlock {
+            code,
+            lang,
+            title,
+            w,
+            h,
+            size,
+            radius,
+            bg,
+            stroke,
+            type_progress,
+            cursor,
+            line_numbers,
+            chrome,
+            focus_lines,
+            diff,
+            diff_lines,
+        } => {
+            draw_code_block_layer(
+                fb,
+                xform,
+                code,
+                *lang,
+                title.as_deref(),
+                *w,
+                *h,
+                *size,
+                *radius,
+                bg,
+                *stroke,
+                layer.shadow,
+                *type_progress,
+                *cursor,
+                *line_numbers,
+                *chrome,
+                focus_lines.as_deref(),
+                *diff,
+                diff_lines.as_deref(),
+                t,
                 opacity,
                 layer.blend,
             );
@@ -2397,6 +2463,527 @@ fn draw_image_layer_blended(
             }
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_code_block_layer(
+    fb: &mut FrameBuffer,
+    xform: Affine2D,
+    code: &str,
+    lang: CodeLanguage,
+    title: Option<&str>,
+    w: f32,
+    h: f32,
+    size: f32,
+    radius: f32,
+    bg: &Fill,
+    stroke: Option<Stroke>,
+    shadow: Option<Shadow>,
+    type_progress: f32,
+    cursor: bool,
+    line_numbers: bool,
+    chrome: bool,
+    focus_lines: Option<&str>,
+    diff: bool,
+    diff_lines: Option<&str>,
+    t: f32,
+    opacity: f32,
+    blend: BlendMode,
+) {
+    if w < 16.0 || h < 16.0 || opacity <= 1e-4 {
+        return;
+    }
+    if let Some(sh) = shadow {
+        draw_rounded_rect_shadow(fb, xform, w, h, radius, sh, opacity);
+    }
+
+    let lw = (w.ceil() as u32).clamp(16, 4096);
+    let lh = (h.ceil() as u32).clamp(16, 4096);
+    let mut local = FrameBuffer::new(lw, lh);
+    let hw = w * 0.5;
+    let hh = h * 0.5;
+    let r = radius.clamp(0.0, hw.min(hh));
+
+    // 1. Card background (stroke drawn last after clipping interior highlights to rounded corners!)
+    draw_rounded_rect_direct(
+        &mut local,
+        hw,
+        hh,
+        w,
+        h,
+        r,
+        bg,
+        None,
+        1.0,
+        BlendMode::Normal,
+    );
+
+    let mono_size = size.clamp(10.0, 64.0);
+    let hdr_h = if chrome {
+        (mono_size * 2.05).clamp(38.0, 58.0)
+    } else {
+        0.0
+    };
+
+    // 2. macOS / Terminal window chrome header bar
+    if chrome {
+        let hdr_fill = Fill::solid(Rgba8::new(19, 30, 52, 224));
+        draw_rounded_rect_direct(
+            &mut local,
+            hw,
+            hdr_h * 0.5,
+            w,
+            hdr_h,
+            0.0,
+            &hdr_fill,
+            None,
+            1.0,
+            BlendMode::Normal,
+        );
+        // Subtle 1px divider
+        let div_fill = Fill::solid(Rgba8::new(255, 255, 255, 28));
+        draw_rounded_rect_direct(
+            &mut local,
+            hw,
+            hdr_h,
+            w,
+            1.2,
+            0.0,
+            &div_fill,
+            None,
+            1.0,
+            BlendMode::Normal,
+        );
+        // macOS traffic-light dots
+        let dot_r = (hdr_h * 0.14).clamp(4.5, 7.5);
+        let dot_y = hdr_h * 0.5;
+        let dot_colors = [
+            Rgba8::new(255, 95, 86, 255),
+            Rgba8::new(255, 189, 46, 255),
+            Rgba8::new(39, 201, 63, 255),
+        ];
+        for (di, col) in dot_colors.iter().enumerate() {
+            let dot_x = 24.0 + di as f32 * (dot_r * 3.15);
+            draw_rounded_rect_direct(
+                &mut local,
+                dot_x,
+                dot_y,
+                dot_r * 2.0,
+                dot_r * 2.0,
+                dot_r,
+                &Fill::solid(*col),
+                None,
+                1.0,
+                BlendMode::Normal,
+            );
+        }
+
+        // Title label centered in chrome bar
+        let hdr_font = (mono_size * 0.68).clamp(13.0, 20.0);
+        if let Some(ttl) = title
+            && !ttl.is_empty()
+        {
+            let st = TextStyle {
+                size: hdr_font,
+                weight: 600,
+                align: TextAlign::Center,
+                tracking: 0.4,
+                line_height: 1.1,
+                max_width: Some((w - 220.0).max(80.0)),
+                font_path: None,
+                mono: true,
+                tabular: true,
+            };
+            let lay = layout_text(ttl, &st, true);
+            let ty = dot_y - (lay.min_y + lay.max_y) * 0.5;
+            let tf = Fill::solid(Rgba8::new(203, 213, 225, 255));
+            for g in &lay.glyphs {
+                if let Some(ref mask) = g.mask {
+                    let dx = (hw + g.x).floor() as i32 + mask.x;
+                    let dy = (ty + g.baseline_y).round() as i32 + mask.y;
+                    blit_mask_with_fill(
+                        &mut local, mask, dx, dy, &tf, 0.0, 0.0, w, hdr_h, 1.0, BlendMode::Normal,
+                    );
+                }
+            }
+        }
+
+        // Right-aligned language / diff pill badge
+        let badge_txt = if diff || diff_lines.is_some() {
+            format!("DIFF · {}", lang.badge_label())
+        } else {
+            lang.badge_label().to_string()
+        };
+        let b_font = (hdr_font * 0.82).clamp(11.0, 16.0);
+        let bst = TextStyle {
+            size: b_font,
+            weight: 700,
+            align: TextAlign::Left,
+            tracking: 0.8,
+            line_height: 1.1,
+            max_width: None,
+            font_path: None,
+            mono: true,
+            tabular: true,
+        };
+        let blay = layout_text(&badge_txt, &bst, true);
+        let bw = (blay.max_x - blay.min_x).max(32.0) + 22.0;
+        let bh = (blay.max_y - blay.min_y).max(12.0) + 10.0;
+        let bcx = w - 20.0 - bw * 0.5;
+        let b_fill = Fill::solid(Rgba8::new(15, 32, 56, 220));
+        let b_stroke = Some(Stroke {
+            color: Rgba8::new(56, 189, 248, 128),
+            width: 1.0,
+        });
+        draw_rounded_rect_direct(
+            &mut local,
+            bcx,
+            dot_y,
+            bw,
+            bh,
+            bh * 0.45,
+            &b_fill,
+            b_stroke,
+            1.0,
+            BlendMode::Normal,
+        );
+        let btx = bcx - (blay.max_x - blay.min_x) * 0.5 - blay.min_x;
+        let bty = dot_y - (blay.min_y + blay.max_y) * 0.5;
+        let btf = Fill::solid(Rgba8::new(125, 211, 252, 255));
+        for g in &blay.glyphs {
+            if let Some(ref mask) = g.mask {
+                let dx = (btx + g.x).floor() as i32 + mask.x;
+                let dy = (bty + g.baseline_y).round() as i32 + mask.y;
+                blit_mask_with_fill(
+                    &mut local, mask, dx, dy, &btf, 0.0, 0.0, w, hdr_h, 1.0, BlendMode::Normal,
+                );
+            }
+        }
+    }
+
+    // 3. Syntax-highlighted code body with typing progress, focus spotlight & diff highlights
+    let lines = highlight_code(code, lang, focus_lines, diff, diff_lines);
+    let has_focus_spotlight = focus_lines.is_some_and(|s| !s.trim().is_empty());
+    let has_diff_col = diff
+        || diff_lines.is_some()
+        || lines.iter().any(|l| l.diff != DiffMark::Context);
+    let total_chars = count_code_chars(&lines);
+    let prog = type_progress.clamp(0.0, 1.0);
+    let mut char_budget = if prog >= 0.999 {
+        usize::MAX
+    } else {
+        (total_chars as f32 * prog).round() as usize
+    };
+
+    let code_style = TextStyle {
+        size: mono_size,
+        weight: 500,
+        align: TextAlign::Left,
+        tracking: 0.0,
+        line_height: 1.0,
+        max_width: None,
+        font_path: None,
+        mono: true,
+        tabular: true,
+    };
+    // Measure monospace cell width reliably from two-char delta
+    let m1 = layout_text("M", &code_style, false);
+    let m2 = layout_text("MM", &code_style, false);
+    let cell_adv = (m2.max_x - m1.max_x).clamp(mono_size * 0.48, mono_size * 0.72);
+    let line_h = (mono_size * 1.48).round();
+    let pad_top = (mono_size * 0.80).round();
+    let pad_left = 24.0f32;
+    let num_w = if line_numbers { cell_adv * 3.0 } else { 0.0 };
+    let diff_w = if has_diff_col { cell_adv * 1.6 } else { 0.0 };
+    let code_x0 = pad_left + num_w + diff_w;
+    let body_top = hdr_h + pad_top;
+
+    let mut cursor_pos: Option<(f32, f32)> = None;
+
+    for (idx, line) in lines.iter().enumerate() {
+        let row_top = body_top + idx as f32 * line_h;
+        if row_top + line_h * 0.5 > h - 10.0 {
+            break;
+        }
+        let line_len: usize = line.tokens.iter().map(|tk| tk.text.chars().count()).sum();
+        if char_budget == 0 && idx > 0 {
+            break;
+        }
+
+        let row_cy = row_top + line_h * 0.5;
+        let line_alpha = if line.focused { 1.0 } else { 0.30 };
+
+        // Row backdrop highlight (Diff emerald/coral OR Focus spotlight cyan)
+        match line.diff {
+            DiffMark::Added => {
+                draw_rounded_rect_direct(
+                    &mut local,
+                    hw,
+                    row_cy,
+                    w,
+                    line_h,
+                    0.0,
+                    &Fill::solid(Rgba8::new(16, 185, 129, 26)),
+                    None,
+                    line_alpha,
+                    BlendMode::Normal,
+                );
+                draw_rounded_rect_direct(
+                    &mut local,
+                    2.5,
+                    row_cy,
+                    5.0,
+                    line_h,
+                    0.0,
+                    &Fill::solid(Rgba8::new(52, 211, 153, 255)),
+                    None,
+                    line_alpha,
+                    BlendMode::Normal,
+                );
+            }
+            DiffMark::Removed => {
+                draw_rounded_rect_direct(
+                    &mut local,
+                    hw,
+                    row_cy,
+                    w,
+                    line_h,
+                    0.0,
+                    &Fill::solid(Rgba8::new(244, 63, 94, 26)),
+                    None,
+                    line_alpha,
+                    BlendMode::Normal,
+                );
+                draw_rounded_rect_direct(
+                    &mut local,
+                    2.5,
+                    row_cy,
+                    5.0,
+                    line_h,
+                    0.0,
+                    &Fill::solid(Rgba8::new(251, 113, 133, 255)),
+                    None,
+                    line_alpha,
+                    BlendMode::Normal,
+                );
+            }
+            DiffMark::Context if has_focus_spotlight && line.focused => {
+                draw_rounded_rect_direct(
+                    &mut local,
+                    hw,
+                    row_cy,
+                    w,
+                    line_h,
+                    0.0,
+                    &Fill::solid(Rgba8::new(56, 189, 248, 16)),
+                    None,
+                    1.0,
+                    BlendMode::Normal,
+                );
+                draw_rounded_rect_direct(
+                    &mut local,
+                    2.5,
+                    row_cy,
+                    5.0,
+                    line_h,
+                    0.0,
+                    &Fill::solid(Rgba8::new(56, 189, 248, 255)),
+                    None,
+                    1.0,
+                    BlendMode::Normal,
+                );
+            }
+            DiffMark::Context => {}
+        }
+
+        let baseline_y = row_top + line_h * 0.72;
+
+        // Gutter line number
+        if line_numbers {
+            let num_str = format!("{:>2}", line.line_number);
+            let nlay = layout_text(&num_str, &code_style, true);
+            let nfill = Fill::solid(if line.focused {
+                Rgba8::new(148, 163, 184, 210)
+            } else {
+                Rgba8::new(100, 116, 139, 180)
+            });
+            for g in &nlay.glyphs {
+                if let Some(ref mask) = g.mask {
+                    let dx = (pad_left + g.x).floor() as i32 + mask.x;
+                    let dy = (baseline_y).round() as i32 + mask.y;
+                    blit_mask_with_fill(
+                        &mut local,
+                        mask,
+                        dx,
+                        dy,
+                        &nfill,
+                        0.0,
+                        0.0,
+                        w,
+                        h,
+                        line_alpha,
+                        BlendMode::Normal,
+                    );
+                }
+            }
+        }
+
+        // Diff `+` / `-` gutter indicator
+        if has_diff_col {
+            let sym = match line.diff {
+                DiffMark::Added => Some(("+", Rgba8::new(52, 211, 153, 255))),
+                DiffMark::Removed => Some(("-", Rgba8::new(251, 113, 133, 255))),
+                DiffMark::Context => None,
+            };
+            if let Some((s, col)) = sym {
+                let slay = layout_text(s, &code_style, true);
+                let sfill = Fill::solid(col);
+                let sx0 = pad_left + num_w + cell_adv * 0.2;
+                for g in &slay.glyphs {
+                    if let Some(ref mask) = g.mask {
+                        let dx = (sx0 + g.x).floor() as i32 + mask.x;
+                        let dy = (baseline_y).round() as i32 + mask.y;
+                        blit_mask_with_fill(
+                            &mut local,
+                            mask,
+                            dx,
+                            dy,
+                            &sfill,
+                            0.0,
+                            0.0,
+                            w,
+                            h,
+                            line_alpha,
+                            BlendMode::Normal,
+                        );
+                    }
+                }
+            }
+        }
+
+        // Syntax-highlighted tokens clipped to `char_budget` and card right margin
+        let mut pen_x = code_x0;
+        let max_code_x = w - 22.0;
+        let mut line_chars_left = char_budget;
+        for tok in &line.tokens {
+            if line_chars_left == 0 {
+                break;
+            }
+            let tok_chars: usize = tok.text.chars().count();
+            let take = tok_chars.min(line_chars_left);
+            line_chars_left = line_chars_left.saturating_sub(take);
+
+            let sub: String = if take == tok_chars {
+                tok.text.clone()
+            } else {
+                tok.text.chars().take(take).collect()
+            };
+
+            if !sub.chars().all(|c| c.is_whitespace()) && pen_x < max_code_x {
+                let tlay = layout_text(&sub, &code_style, true);
+                let tfill = Fill::solid(tok.kind.color());
+                for g in &tlay.glyphs {
+                    let gx = pen_x + g.x;
+                    if gx > max_code_x {
+                        break;
+                    }
+                    if let Some(ref mask) = g.mask {
+                        let dx = gx.floor() as i32 + mask.x;
+                        let dy = baseline_y.round() as i32 + mask.y;
+                        blit_mask_with_fill(
+                            &mut local,
+                            mask,
+                            dx,
+                            dy,
+                            &tfill,
+                            0.0,
+                            0.0,
+                            w,
+                            h,
+                            line_alpha,
+                            BlendMode::Normal,
+                        );
+                    }
+                }
+            }
+            pen_x += take as f32 * cell_adv;
+        }
+
+        cursor_pos = Some((pen_x.min(max_code_x - 4.0), row_cy));
+        if char_budget != usize::MAX {
+            char_budget = char_budget.saturating_sub(line_len + 1);
+            if char_budget == 0 {
+                break;
+            }
+        }
+    }
+
+    // 4. Realistic blinking caret cursor (solid while typing, blinks 2Hz when idle)
+    if cursor
+        && let Some((cx, cy)) = cursor_pos
+    {
+        let actively_typing = prog > 0.001 && prog < 0.999;
+        let blink_on = actively_typing || ((t * 2.0).floor() as i32) % 2 == 0;
+        if blink_on {
+            let cw = (mono_size * 0.13).clamp(2.5, 5.0);
+            let ch = mono_size * 1.08;
+            // Subtle cyan halo behind caret
+            draw_rounded_rect_direct(
+                &mut local,
+                cx + cw * 0.5 + 1.5,
+                cy,
+                cw + 6.0,
+                ch + 4.0,
+                3.0,
+                &Fill::solid(Rgba8::new(56, 189, 248, 76)),
+                None,
+                1.0,
+                BlendMode::Screen,
+            );
+            draw_rounded_rect_direct(
+                &mut local,
+                cx + cw * 0.5 + 1.5,
+                cy,
+                cw,
+                ch,
+                cw * 0.45,
+                &Fill::solid(Rgba8::new(56, 189, 248, 255)),
+                None,
+                1.0,
+                BlendMode::Normal,
+            );
+        }
+    }
+
+    // 5. Clip interior cleanly to rounded-rect SDF and stroke crisp border
+    for py in 0..lh as usize {
+        let ly = py as f32 + 0.5 - hh;
+        let row = &mut local.pixels[py * lw as usize..(py + 1) * lw as usize];
+        for (px, dst) in row.iter_mut().enumerate() {
+            let lx = px as f32 + 0.5 - hw;
+            let d = sd_rounded_box(lx, ly, hw, hh, r);
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            if cov < 0.999 {
+                *dst = dst.scale_alpha(cov);
+            }
+        }
+    }
+    if let Some(st) = stroke {
+        draw_rounded_rect_direct(
+            &mut local,
+            hw,
+            hh,
+            w,
+            h,
+            r,
+            &Fill::solid(Rgba8::TRANSPARENT),
+            Some(st),
+            1.0,
+            BlendMode::Normal,
+        );
+    }
+
+    blit_framebuffer_xform(fb, &local, xform, -hw, -hh, opacity, blend);
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -214,7 +214,111 @@ pub fn apply_cpu_post_grade(fb: &mut FrameBuffer, g: &GradeConfig, frame_index: 
     }
 }
 
-/// Apply active CPU transitions matching GPU transition shader behavior.
+/// Blend two rendered scene framebuffers (outgoing `fb_a` -> incoming `fb_b`)
+/// using cinema smooth-cubic multi-scene transitions (matching GPU mode 33).
+pub fn blend_two_scene_transition(
+    fb_a: &FrameBuffer,
+    fb_b: &FrameBuffer,
+    kind: TransitionKind,
+    raw_progress: f32,
+) -> FrameBuffer {
+    let w = fb_a.width.min(fb_b.width) as usize;
+    let h = fb_a.height.min(fb_b.height) as usize;
+    let mut out = FrameBuffer::new(w as u32, h as u32);
+    if w == 0 || h == 0 {
+        return out;
+    }
+    let t = raw_progress.clamp(0.0, 1.0);
+    // Smooth in-out cubic easing
+    let p = if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) * 0.5
+    };
+    let fw = w as f32;
+    let fh = h as f32;
+    let feather = 0.035f32;
+
+    match kind {
+        TransitionKind::Dissolve => {
+            for i in 0..w * h {
+                out.pixels[i] = fb_a.pixels[i].lerp(fb_b.pixels[i], p);
+            }
+        }
+        TransitionKind::WipeLeft => {
+            let edge = 1.0 - p * (1.0 + 2.0 * feather) + feather;
+            for y in 0..h {
+                let row = y * w;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / fw;
+                    let m = smoothstep(edge - feather, edge + feather, u);
+                    out.pixels[row + x] = fb_a.pixels[row + x].lerp(fb_b.pixels[row + x], m);
+                }
+            }
+        }
+        TransitionKind::WipeRight => {
+            let edge = p * (1.0 + 2.0 * feather) - feather;
+            for y in 0..h {
+                let row = y * w;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / fw;
+                    let m = 1.0 - smoothstep(edge - feather, edge + feather, u);
+                    out.pixels[row + x] = fb_a.pixels[row + x].lerp(fb_b.pixels[row + x], m);
+                }
+            }
+        }
+        TransitionKind::WipeUp => {
+            let edge = 1.0 - p * (1.0 + 2.0 * feather) + feather;
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / fh;
+                let m = smoothstep(edge - feather, edge + feather, v);
+                let row = y * w;
+                for x in 0..w {
+                    out.pixels[row + x] = fb_a.pixels[row + x].lerp(fb_b.pixels[row + x], m);
+                }
+            }
+        }
+        TransitionKind::SlideLeft => {
+            let split = 1.0 - p;
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / fh;
+                let row = y * w;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / fw;
+                    out.pixels[row + x] = if u < split {
+                        fb_a.sample_bilinear((u + p).clamp(0.0, 1.0), v)
+                    } else {
+                        fb_b.sample_bilinear((u - split).clamp(0.0, 1.0), v)
+                    };
+                }
+            }
+        }
+        TransitionKind::ZoomIn => {
+            let inv_sa = 1.0 / (1.0 + 0.36 * p);
+            let inv_sb = 1.0 / (0.80 + 0.20 * p);
+            for y in 0..h {
+                let v = (y as f32 + 0.5) / fh;
+                let va = ((v - 0.5) * inv_sa + 0.5).clamp(0.0, 1.0);
+                let vb = ((v - 0.5) * inv_sb + 0.5).clamp(0.0, 1.0);
+                let row = y * w;
+                for x in 0..w {
+                    let u = (x as f32 + 0.5) / fw;
+                    let ua = ((u - 0.5) * inv_sa + 0.5).clamp(0.0, 1.0);
+                    let ub = ((u - 0.5) * inv_sb + 0.5).clamp(0.0, 1.0);
+                    let ca = fb_a.sample_bilinear(ua, va);
+                    let cb = fb_b.sample_bilinear(ub, vb);
+                    out.pixels[row + x] = ca.lerp(cb, p);
+                }
+            }
+        }
+        _ => {
+            out.pixels.copy_from_slice(&fb_b.pixels[..w * h]);
+        }
+    }
+    out
+}
+
+/// Apply active single-frame CPU transitions (`ZoomBlur`, `Glitch`, `Radial`) matching GPU mode 17.
 pub fn apply_cpu_transitions(fb: &mut FrameBuffer, transitions: &[Transition], t: f32) {
     let w = fb.width as usize;
     let h = fb.height as usize;

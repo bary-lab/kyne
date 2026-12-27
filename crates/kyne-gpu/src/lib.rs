@@ -4,8 +4,9 @@ use kyne_core::{
     Shadow, ToneMap, TransitionKind, load_cached_lut,
 };
 use kyne_cpu::{
-    FrameBuffer, RawImageRgba8, compositor::render_layer_tight_rgba8_with_audio,
-    evaluate_scene_reactive, list_sequence_frames, load_cached_image_rgba8, load_video_frame_rgba8,
+    FrameBuffer, RawImageRgba8, active_two_scene_transition,
+    compositor::render_layer_tight_rgba8_with_audio, evaluate_scene_reactive, list_sequence_frames,
+    load_cached_image_rgba8, load_video_frame_rgba8,
 };
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -502,7 +503,38 @@ impl GpuRenderer {
         let mut overlay_total_bytes: usize = 0;
 
         let eval_center = evaluate_scene_reactive(scene, base_t);
-        if samples == 1 {
+        let active_two_scene = active_two_scene_transition(scene, base_t);
+        if let Some((tr, raw_p, t_a, t_b)) = active_two_scene {
+            // True Two-Scene Cinema Transition: Scene A -> fb_accum, Scene B -> fb_c, blend -> fb_a
+            self.record_subframe(
+                scene,
+                t_a,
+                &mut passes,
+                &mut overlay_chunks,
+                &mut overlay_total_bytes,
+            );
+            passes.push(self.base_uniform(32)); // fb_a -> fb_accum
+            self.record_subframe(
+                scene,
+                t_b,
+                &mut passes,
+                &mut overlay_chunks,
+                &mut overlay_total_bytes,
+            );
+            passes.push(self.base_uniform(18)); // fb_a -> fb_c
+            let kind_id = match tr.kind {
+                TransitionKind::Dissolve => 0.0,
+                TransitionKind::WipeLeft => 1.0,
+                TransitionKind::WipeRight => 2.0,
+                TransitionKind::WipeUp => 3.0,
+                TransitionKind::SlideLeft => 4.0,
+                TransitionKind::ZoomIn => 5.0,
+                _ => 0.0,
+            };
+            let mut tu = self.base_uniform(33);
+            tu.extra = [kind_id, raw_p, 0.0, 0.0];
+            passes.push(tu);
+        } else if samples == 1 {
             self.record_subframe(
                 scene,
                 base_t,
@@ -531,20 +563,16 @@ impl GpuRenderer {
             passes.push(self.base_uniform(12));
         }
 
-        // Active GPU transitions
+        // Active single-frame GPU burst transitions (ZoomBlur, Radial, Glitch)
         for tr in &scene.transitions {
-            if base_t >= tr.start && base_t <= tr.end {
+            if !tr.kind.is_two_scene() && base_t >= tr.start && base_t <= tr.end {
                 let dur = (tr.end - tr.start).max(1e-4);
                 let prog = ((base_t - tr.start) / dur).clamp(0.0, 1.0);
                 let kind_id = match tr.kind {
-                    TransitionKind::Dissolve => 0.0,
-                    TransitionKind::WipeLeft => 1.0,
-                    TransitionKind::WipeRight => 2.0,
-                    TransitionKind::WipeUp => 3.0,
-                    TransitionKind::SlideLeft => 1.0,
                     TransitionKind::ZoomBlur => 4.0,
                     TransitionKind::Radial => 5.0,
                     TransitionKind::Glitch => 6.0,
+                    _ => 0.0,
                 };
                 if kind_id >= 1.0 {
                     passes.push(self.base_uniform(18));
@@ -613,7 +641,7 @@ impl GpuRenderer {
 
         // Grow ONLY overlay_buf, uniform_ring, or lazy fb_accum if needed — never touch in-flight readback_bufs!
         let mut need_rebind = false;
-        if samples > 1 {
+        if samples > 1 || active_two_scene.is_some() {
             let need_accum_bytes = (self.width.max(1) as u64) * (self.height.max(1) as u64) * 16;
             if self.fb_accum_bytes < need_accum_bytes {
                 self.fb_accum = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1545,6 +1573,44 @@ fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
             q.hash(&mut h);
             Some(h.finish())
         }
+        LayerKind::CodeBlock {
+            code,
+            lang,
+            title,
+            w,
+            h: hh,
+            size,
+            radius,
+            type_progress,
+            cursor,
+            line_numbers,
+            chrome,
+            focus_lines,
+            diff,
+            diff_lines,
+            ..
+        } => {
+            6u8.hash(&mut h);
+            code.hash(&mut h);
+            lang.hash(&mut h);
+            title.hash(&mut h);
+            w.to_bits().hash(&mut h);
+            hh.to_bits().hash(&mut h);
+            size.to_bits().hash(&mut h);
+            radius.to_bits().hash(&mut h);
+            let qp = (type_progress.clamp(0.0, 1.0) * 1000.0).round() as u32;
+            qp.hash(&mut h);
+            cursor.hash(&mut h);
+            let actively_typing = *type_progress > 0.001 && *type_progress < 0.999;
+            let blink_on = *cursor && (actively_typing || ((t * 2.0).floor() as i32) % 2 == 0);
+            blink_on.hash(&mut h);
+            line_numbers.hash(&mut h);
+            chrome.hash(&mut h);
+            focus_lines.hash(&mut h);
+            diff.hash(&mut h);
+            diff_lines.hash(&mut h);
+            Some(h.finish())
+        }
         LayerKind::Image { src, w, h: hh, .. } => {
             3u8.hash(&mut h);
             src.hash(&mut h);
@@ -1775,6 +1841,7 @@ fn needs_cpu_overlay_pass(layer: &kyne_core::Layer) -> bool {
         LayerKind::Text { .. }
         | LayerKind::Svg { .. }
         | LayerKind::Lottie { .. }
+        | LayerKind::CodeBlock { .. }
         | LayerKind::Chart { .. }
         | LayerKind::AudioViz { .. } => true,
     }

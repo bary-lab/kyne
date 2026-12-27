@@ -816,3 +816,27 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace --quiet`: **77/77 passed** (`+7` new tests: 2 `.cube`/preset LUT unit tests + 1 Lottie cubic-Bézier keyframe unit test in `kyne-core`, plus 4 cross-platform CPU+GPU integration tests in `chaos_suite.rs` covering Lottie keyframes, custom `.cube` + all 4 LUT presets CPU/GPU parity, CLI `--contact-sheet 3x2`, and Showcase 09 E2E).
   - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features --quiet`: **33/33 passed** (`+4`).
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.17 MiB` (`1,227,632 B`)** (`<= 1.25 MiB` budget), **`kyne` = `2.56 MiB` (`2,679,664 B`)** (`<= 2.75 MiB` budget).
+
+
+---
+
+## `v4.5.0` — Animated 8-Language `code_block`/`code_diff`, True Two-Scene Cinema Transitions, Installer Retries & Flagship Showcase 10
+- **Changes**:
+  - **Animated Syntax-Highlighted `code_block` & `code_diff` Layer**:
+    - Built zero-dependency 8-language syntax tokenizer (`crates/kyne-core/src/code.rs`: Rust, Python, TypeScript/JS, Go, SQL, Bash, JSON, YAML) with WCAG-safe dark-studio colors, 1-based line-focus spotlight range parser (`focus_lines="4..6"`), and unified `+`/`-` + range-based `diff_lines` parser.
+    - Implemented studio macOS/terminal chrome renderer (`draw_code_block_layer` in `crates/kyne-cpu/src/compositor.rs`, shared via quantized tight-bbox cached overlay pass on GPU in `crates/kyne-gpu/src/lib.rs`) with authentic traffic-light dots, centered filename title, right-aligned language/`DIFF` pill badge, smooth character-by-character `type_progress=0..1` animatable track, realistic 2 Hz blinking cyan cursor (solid while actively typing), focus spotlight dimming + cyan accent bar, emerald `+` / coral `-` diff row highlights, and rounded-corner SDF clipping.
+    - Added `code_block` / `code` / `code_diff` DSL directives (inline `code="..."` or file `src="file.rs"`) and updated `KYNE_SPEC` while maintaining strict `< 1,000`-token budget.
+  - **True Two-Scene Cinema Multi-Scene Transitions**:
+    - Added declarative `transition crossfade|wipe-left|wipe-up|slide-left|zoom-in <dur>s at <t>s` syntax (preserving full compatibility with `trans ID type=.. t=S..E`) and `TransitionKind::ZoomIn` + `Transition::cut` in `kyne-core`.
+    - Implemented true outgoing-Scene-A → incoming-Scene-B smooth-cubic composited transitions identically across BOTH CPU (`blend_two_scene_transition` in `crates/kyne-cpu/src/post.rs`) and GPU (`mode == 32u` save Scene A to lazy `fb_accum`, `mode == 33u` two-scene blend in `crates/kyne-gpu/src/shader.wgsl` — zero extra VRAM bindings, full frosted-glass & 2.5D safety on both scenes).
+  - **Installer Network Resilience**:
+    - Added `--retry 3 --retry-delay 1` to all `curl` invocations in [`install.sh`](./install.sh) (verified via `sh -n install.sh`).
+  - **Flagship Showcase 10**:
+    - Authored [`examples/10_code_typing_transitions_reel.kyne`](./examples/10_code_typing_transitions_reel.kyne): developer launch reel progressing from live Rust syntax typing → line-focus spotlight (`4..6`) → animated bash refactor diff (`-` Chromium → `+` pure-Rust `kyne`) → mid-frame cinema `transition wipe-left 0.80s at 3.50s` → beat-reactive telemetry dashboard (`bar_race` chart + 3 KPI cards + live FFT).
+    - Verified `kyne eval examples/10_code_typing_transitions_reel.kyne` passes with **0 issues** and rendered [`docs/assets/showcase_10_final.png`](./docs/assets/showcase_10_final.png) directly via `kyne render ... --contact-sheet 3x2` (`614.7 ms` on Apple M5 GPU, visually audited via `read_file`).
+  - **Version & Docs**: bumped workspace `4.4.0` → **`4.5.0`**, updated [`README.md`](./README.md) and [`README_ZH.md`](./README_ZH.md) for all 10 showcases.
+- **Verification**:
+  - `cargo clippy --workspace --all-targets -- -D warnings` & `cargo clippy -p kyne-cli --no-default-features --all-targets -- -D warnings`: **0 warnings**.
+  - `RUSTFLAGS="-D warnings" cargo test --workspace --quiet`: **82/82 passed** (`+5` new tests: 2 syntax-tokenizer/focus/diff unit tests in `kyne-core` + 3 cross-platform CPU/GPU integration tests in `chaos_suite.rs` covering typing/spotlight/diff parity, all 5 cinema two-scene transitions parity + directional wipe checks, and Showcase 10 E2E).
+  - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features --quiet`: **36/36 passed** (`+3`).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.20 MiB` (`1,260,832 B`)** (`<= 1.30 MiB` budget), **`kyne` = `2.62 MiB` (`2,745,856 B`)** (`<= 2.85 MiB` budget).

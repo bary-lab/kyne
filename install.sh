@@ -77,7 +77,7 @@ case "$OS:$ARCH" in
 esac
 
 if [ -z "$VERSION" ]; then
-    EFFECTIVE_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest")"
+    EFFECTIVE_URL="$(curl -fsSLI --retry 3 --retry-delay 1 -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest")"
     VERSION="${EFFECTIVE_URL##*/}"
     case "$VERSION" in
         v*) ;;
@@ -94,8 +94,8 @@ TMP_DIR="$(mktemp -d 2>/dev/null || mktemp -d -t kyne-install)"
 trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 
 echo "Installing ${VARIANT} ${VERSION} (${TARGET})..."
-curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
-curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt"
+curl -fsSL --retry 3 --retry-delay 1 "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
+curl -fsSL --retry 3 --retry-delay 1 "${BASE_URL}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt"
 
 EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f { print $1; exit }' "${TMP_DIR}/SHA256SUMS.txt")"
 if [ -z "$EXPECTED" ]; then

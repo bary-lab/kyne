@@ -1,4 +1,4 @@
-# kyne `v4.4`
+# kyne `v4.5`
 
 [![CI](https://github.com/bary-lab/kyne/actions/workflows/ci.yml/badge.svg)](https://github.com/bary-lab/kyne/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/bary-lab/kyne)](https://github.com/bary-lab/kyne/releases/latest)
@@ -7,9 +7,9 @@
 **纯 Rust 打造的 AI 原生无头 GPU 程序化视频与动效合成引擎。**
 
 > **单文件 · 零 Chromium · 零 Node · 零 Python · 无需安装 FFmpeg**  
-> **`1.17 MiB` 纯 CPU 轻量版 (`51.6 fps`) · `2.56 MiB` Metal/Vulkan/DX12 GPU 正式版 (`220.6 fps`) · 纯 Rust Lottie JSON 动效 · 3D `.cube` 电影级 LUT 调色（`kodak`/`teal-orange`/`fuji`/`noir`）· 原生 `--contact-sheet 3x2` 分镜审片图 · SVG 路径变形 · `@beat`/`@bass` 自动节拍响应 · 24 位透明 APNG · 原生 `.srt`/`.vtt` 逐词高亮字幕 · 180° 真快门模糊 · 一行命令验签安装 · ProRes 4444 Alpha `.mov` (`266 fps`) · `< 1,000` Token DSL 与 5 工具 MCP**
+> **`1.20 MiB` 纯 CPU 轻量版 (`51.6 fps`) · `2.62 MiB` Metal/Vulkan/DX12 GPU 正式版 (`220.6 fps`) · 8 语言语法高亮 `code_block` / `code_diff`（打字光标 + 行聚光灯 + 增删 Diff）· 双场景电影转场（`crossfade`/`wipe-left`/`wipe-up`/`slide-left`/`zoom-in`）· 纯 Rust Lottie JSON · 3D `.cube` 电影 LUT · 原生 `--contact-sheet 3x2` · SVG 路径变形 · `@beat` 自动节拍响应 · 24 位透明 APNG · 一行命令验签安装 · `< 1,000` Token DSL 与 5 工具 MCP**
 
-[English](./README.md) | 简体中文 · [同机实测基准报告](./BENCHMARK_REPORT.md) · [竞品深度分析](./COMPETITOR_ANALYSIS.md) · [52 版本迭代日志](./ITERATION_LOG.md)
+[English](./README.md) | 简体中文 · [同机实测基准报告](./BENCHMARK_REPORT.md) · [竞品深度分析](./COMPETITOR_ANALYSIS.md) · [53 版本迭代日志](./ITERATION_LOG.md)
 
 ![Kyne 对比传统与浏览器方案 — Apple M5 同机实测基准图](./docs/assets/ab_benchmark_charts.png)
 
@@ -49,9 +49,9 @@
 
 ---
 
-## 九大商业级 60fps 成品样例
+## 十大商业级 60fps 成品样例
 
-以下九个 6.0 秒（`360` 帧）60fps 完整成片均通过 `kyne eval`（含 WCAG 2.1 对比度检查）**零缺陷质检**，且端到端 H.264 / HEVC + AAC MP4 全部突破 60fps 实时门槛（`60.6–191.8 fps`）：
+以下十个 6.0 秒（`360` 帧）60fps 完整成片均通过 `kyne eval`（含 WCAG 2.1 对比度检查）**零缺陷质检**，且端到端 H.264 / HEVC + AAC MP4 全部突破 60fps 实时门槛（`60.6–191.8 fps`）：
 
 ### 1. Apple / Linear 风格产品发布片 — `160.7 fps` HEVC（`2.24 秒` · `6.2 MB`）/ `155.0 fps` H.264
 > 三幕转场 · 5 组 VisionOS 顶部高光倒角毛玻璃卡片 · 矢量 SVG 徽标 · 预计算散景微粒 · 缩放模糊转场 · ACES 与 1/4 分辨率 HDR 光晕 · 8 轨程序化音效（[`examples/showcase_01_product_launch.kyne`](./examples/showcase_01_product_launch.kyne)）
@@ -98,11 +98,17 @@
 
 ![样例 09：Lottie JSON 动效 + 青橙 3D 电影 LUT 调色原生 3x2 分镜审片图](./docs/assets/showcase_09_final.png)
 
+### 10. 8 语言动态代码打字 + 行聚光灯 + 重构 Diff + 电影级 `wipe-left` 双场景转场（`v4.5` 旗舰片）
+> 零外部依赖 8 语言语法高亮引擎（Rust / Python / TypeScript / Go / SQL / Bash / JSON / YAML）与 macOS 暗色毛玻璃终端窗口（`code_block` / `code_diff`）· 平滑逐字打字动效（`type_progress=0..1`）+ 闪烁青色光标 · 行聚光灯（`focus_lines="4..6"`）智能压暗上下文并高亮核心代码 · 翡翠绿 `+` / 珊瑚红 `-` 动态代码重构 Diff · 原生双场景 GPU/CPU 电影转场 `transition wipe-left 0.80s at 3.50s` 丝滑扫入节拍响应性能仪表盘（`615 ms` 直出 3×2 分镜审片图）（[`examples/10_code_typing_transitions_reel.kyne`](./examples/10_code_typing_transitions_reel.kyne)）
+
+![样例 10：动态语法高亮代码打字、行聚光灯、重构 Diff 与双场景电影转场分镜审片图](./docs/assets/showcase_10_final.png)
+
 ---
 
-## 核心技术规格（`v4.4`）
+## 核心技术规格（`v4.5`）
 
-- **双档极致体量（`release-lite`）**：`kyne-lite` **`1.17 MiB`**（`< 1.5 MB`，零 GPU 纯 CPU `51.6 fps`），`kyne` 正式版 **`2.56 MiB`**（`< 5.0 MB`，`wgpu 30` Metal/Vulkan/DX12 含 Lavapipe/WARP 软件适配回退，实测 `220.6 fps` 端到端 / `233.8 fps` 纯 GPU）。
+- **双档极致体量（`release-lite`）**：`kyne-lite` **`1.20 MiB`**（`< 1.5 MB`，零 GPU 纯 CPU `51.6 fps`），`kyne` 正式版 **`2.62 MiB`**（`< 5.0 MB`，`wgpu 30` Metal/Vulkan/DX12 含 Lavapipe/WARP 软件适配回退，实测 `220.6 fps` 端到端 / `233.8 fps` 纯 GPU）。
+- **动态 8 语言 `code_block` / `code_diff` + 真双场景电影转场**：原生内置 8 语言语法高亮、逐字打字光标（`type_progress`）、行聚光灯（`focus_lines`）与 `+`/`-` 动态 Diff 高亮；新增 `transition crossfade|wipe-left|wipe-up|slide-left|zoom-in DURs at Ts` 声明式双场景合成转场（GPU 与 CPU 像素级一致）。
 - **纯 Rust Lottie JSON + 3D `.cube` 电影 LUT + 原生 `--contact-sheet`**：原生导入标准 Lottie JSON 动效（`lottie` 指令，支持 `sh`/`rc`/`el`/`sr`/`fl`/`st` 与三次贝塞尔关键帧）；支持任意 Adobe `.cube` 3D LUT 与 4 套内置电影预设（`kodak` / `teal-orange` / `fuji` / `noir`），GPU WGSL 与 CPU 均采用四面体精确插值（`< 1/255` 一致性）；CLI 原生支持 `kyne render --contact-sheet 3x2` 一键导出带帧号/时间码角标的分镜审片图。
 - **SVG 矢量路径变形 & 自动音频节拍响应 & 透明 APNG**：内置三次贝塞尔 De Casteljau 路径变形（`morph_to` / `morph=0..1`）、纯 Rust 频谱通量节拍检测（`kyne analyze`）与零关键帧 `react <id> <prop> @beat|@bass|@energy` 音频驱动表达式，以及零 FFmpeg 纯 Rust 24 位+Alpha APNG（`--format apng` / `.apng`）编码器。
 - **原生 `.srt`/`.vtt`/Whisper JSON 逐词高亮字幕 & 180° 真快门动态模糊**：零外部依赖解析 `.srt`、`.vtt` 与 Whisper JSON，一行 `subtitles` 指令合成 TikTok/Reels/Shorts 级中英混排逐词胶囊高光字幕；GPU 独立懒加载 `fb_accum` + CPU 同步支持多子帧 `shutter=180` 电影快门运动模糊（`shutter=0` 零额外显存与零性能回退）。
@@ -123,7 +129,7 @@
 # macOS (Apple Silicon arm64) & Linux (x86_64) — 完整 GPU 版 (`kyne`)
 curl -fsSL https://raw.githubusercontent.com/bary-lab/kyne/main/install.sh | sh
 
-# 零 GPU 超轻纯 CPU 版 (`kyne-lite`，仅 1.17 MiB)
+# 零 GPU 超轻纯 CPU 版 (`kyne-lite`，仅 1.20 MiB)
 curl -fsSL https://raw.githubusercontent.com/bary-lab/kyne/main/install.sh | sh -s -- --lite
 ```
 
@@ -138,10 +144,10 @@ irm https://raw.githubusercontent.com/bary-lab/kyne/main/install.ps1 | iex
 ### 2. 或从源码构建双档可执行文件
 
 ```bash
-# 极轻纯 CPU 零 GPU 版（1.17 MiB）
+# 极轻纯 CPU 零 GPU 版（1.20 MiB）
 cargo build --profile release-lite -p kyne-cli --no-default-features --bin kyne-lite
 
-# 完整 Metal / Vulkan / DX12 GPU 正式版（2.56 MiB）
+# 完整 Metal / Vulkan / DX12 GPU 正式版（2.62 MiB）
 cargo build --profile release-lite -p kyne-cli --bin kyne
 ```
 
@@ -199,10 +205,10 @@ cargo build --profile release-lite -p kyne-cli --bin kyne
 # 导出带 32 位透明通道的 Apple ProRes 4444 .mov（实测 266 fps，直接拖入剪映/FCP/达芬奇）
 ./target/release-lite/kyne render lower_third.kyne -o overlay_alpha.mov
 
-# 全工作区单元测试 + 32 项跨平台混沌/Lottie/LUT/变形/节拍/APNG/字幕/快门模糊/Studio/MCP 测试（77/77 全绿）
+# 全工作区单元测试 + 35 项跨平台混沌/代码动效/双场景转场/Lottie/LUT/变形/节拍/APNG/字幕/快门模糊/MCP 测试（82/82 全绿）
 RUSTFLAGS="-D warnings" cargo test --workspace
 
-# 纯 CPU 轻量版专项测试（33/33 全绿）
+# 纯 CPU 轻量版专项测试（36/36 全绿）
 RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features
 
 # 全目标零警告 Clippy 检查（GPU 与 Lite 双档）

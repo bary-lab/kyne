@@ -589,6 +589,21 @@ fn apply_tracks_to_layer(tracks: &[AnimTrack], t: f32, layer: &mut Layer) {
                 *morph = v.clamp(0.0, 1.0);
             }
         }
+        LayerKind::CodeBlock {
+            type_progress,
+            size,
+            ..
+        } => {
+            if let Some(v) = eval_property_tracks(tracks, &id, "type_progress", t)
+                .or_else(|| eval_property_tracks(tracks, &id, "progress", t))
+                .or_else(|| eval_property_tracks(tracks, &id, "typing", t))
+            {
+                *type_progress = v.clamp(0.0, 1.0);
+            }
+            if let Some(v) = eval_property_tracks(tracks, &id, "size", t) {
+                *size = v.max(8.0);
+            }
+        }
         _ => {}
     }
 }

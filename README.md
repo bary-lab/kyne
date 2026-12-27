@@ -1,4 +1,4 @@
-# kyne `v4.4`
+# kyne `v4.5`
 
 [![CI](https://github.com/bary-lab/kyne/actions/workflows/ci.yml/badge.svg)](https://github.com/bary-lab/kyne/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/bary-lab/kyne)](https://github.com/bary-lab/kyne/releases/latest)
@@ -7,9 +7,9 @@
 **AI-Native Headless GPU Programmatic Video & Motion Graphics Engine — Written in Pure Rust.**
 
 > **One binary. Zero Chromium. Zero Node. Zero Python. Zero FFmpeg required.**  
-> **`1.17 MiB` CPU Lite (`51.6 fps`) · `2.56 MiB` Metal/Vulkan/DX12 GPU (`220.6 fps`) · Pure-Rust Lottie JSON (`ty:4` Keyframes) · 3D `.cube` Cinema LUTs (`kodak` / `teal-orange` / `fuji` / `noir`) · Native `--contact-sheet 3x2` Storyboard · True SVG Morphing · Auto `@beat`/`@bass`/`@energy` Sync · 24-Bit+Alpha APNG · Native `.srt`/`.vtt`/Whisper Captions · 180° Shutter Motion Blur · 1-Line Verified Installers · ProRes 4444 Alpha `.mov` (`266 fps`) · `< 1,000`-token DSL & Slim 5-Tool MCP**
+> **`1.20 MiB` CPU Lite (`51.6 fps`) · `2.62 MiB` Metal/Vulkan/DX12 GPU (`220.6 fps`) · Animated 8-Language `code_block` / `code_diff` (Typing Cursor + Spotlight + Diff) · True Two-Scene Cinema Transitions (`crossfade`/`wipe-left`/`wipe-up`/`slide-left`/`zoom-in`) · Pure-Rust Lottie JSON · 3D `.cube` Cinema LUTs · Native `--contact-sheet 3x2` · True SVG Morphing · Auto `@beat` Sync · 24-Bit+Alpha APNG · Native `.srt`/`.vtt` Captions · 180° Shutter Motion Blur · 1-Line Verified Installers · `< 1,000`-token DSL & Slim 5-Tool MCP**
 
-English | [简体中文](./README_ZH.md) · [Benchmark Report](./BENCHMARK_REPORT.md) · [Competitor Analysis](./COMPETITOR_ANALYSIS.md) · [52-Release Iteration Log](./ITERATION_LOG.md)
+English | [简体中文](./README_ZH.md) · [Benchmark Report](./BENCHMARK_REPORT.md) · [Competitor Analysis](./COMPETITOR_ANALYSIS.md) · [53-Release Iteration Log](./ITERATION_LOG.md)
 
 ![Kyne vs Legacy & Browser Stacks — Apple M5 Same-Machine Benchmarks](./docs/assets/ab_benchmark_charts.png)
 
@@ -49,9 +49,9 @@ Measured live on Apple M5 (10-core CPU / 10-core Metal GPU, 24 GB RAM), warmed m
 
 ---
 
-## Nine Commercial-Grade 60fps Flagship Showcases
+## Ten Commercial-Grade 60fps Flagship Showcases
 
-All nine 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval` (including WCAG 2.1 contrast) with **0 issues** and render full H.264 / HEVC + AAC MP4 faster than real-time (`60.6–191.8 fps`):
+All ten 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval` (including WCAG 2.1 contrast) with **0 issues** and render full H.264 / HEVC + AAC MP4 faster than real-time (`60.6–191.8 fps`):
 
 ### 1. Apple / Linear Product Launch Film — `160.7 fps` HEVC (`2.24 s` · `6.2 MB`) / `155.0 fps` H.264
 > 3 acts · 5 VisionOS frosted-glass cards with top-edge specular rim bevels · SVG marks · precomputed bokeh particles · zoom-blur transitions · ACES + quarter-res HDR bloom · 8-track procedural sound design ([`examples/showcase_01_product_launch.kyne`](./examples/showcase_01_product_launch.kyne))
@@ -98,13 +98,19 @@ All nine 6.0-second (`360`-frame) 60fps commercial films below pass `kyne eval` 
 
 ![Showcase 09: Lottie JSON Vector Animation + Teal-Orange 3D Cinema LUT Storyboard](./docs/assets/showcase_09_final.png)
 
+### 10. Animated 8-Language Syntax Code Typing, Spotlight, Refactor Diff & Cinema `wipe-left` Transition (`v4.5` Showcase)
+> Zero-dependency 8-language syntax highlighter (Rust, Python, TypeScript/JS, Go, SQL, Bash, JSON, YAML) inside authentic macOS dark-glass terminal chrome (`code_block` / `code_diff`) · smooth character-by-character typing (`type_progress=0..1`) with blinking cyan cursor · line-focus spotlight (`focus_lines="4..6"`) dimming surrounding context · emerald `+` / coral `-` animated refactor diff · true two-scene GPU/CPU cinema `transition wipe-left 0.80s at 3.50s` sweeping cleanly into a live beat-reactive telemetry dashboard (`615 ms` storyboard via `--contact-sheet 3x2`) ([`examples/10_code_typing_transitions_reel.kyne`](./examples/10_code_typing_transitions_reel.kyne))
+
+![Showcase 10: Animated Syntax Code Typing, Spotlight, Refactor Diff & Cinema Wipe-Left Transition](./docs/assets/showcase_10_final.png)
+
 ---
 
-## Core Capabilities (`v4.4`)
+## Core Capabilities (`v4.5`)
 
 | Subsystem | Implementation Highlights |
 |---|---|
-| **Two Extreme Tiers** | `kyne-lite` (`1.17 MiB`, pure CPU zero-GPU w/ L1-cached exact sRGB LUTs — `51.6 fps`) & `kyne` (`2.56 MiB`, unified `wgpu 30` Metal / Vulkan / DX12 compute shaders w/ Lavapipe/WARP fallback — `220.6 fps` end-to-end / `233.8 fps` pure GPU) |
+| **Two Extreme Tiers** | `kyne-lite` (`1.20 MiB`, pure CPU zero-GPU w/ L1-cached exact sRGB LUTs — `51.6 fps`) & `kyne` (`2.62 MiB`, unified `wgpu 30` Metal / Vulkan / DX12 compute shaders w/ Lavapipe/WARP fallback — `220.6 fps` end-to-end / `233.8 fps` pure GPU) |
+| **Animated `code_block` & Transitions** | **Zero-dependency 8-Language Syntax Highlighter** (Rust, Python, TypeScript/JS, Go, SQL, Bash, JSON, YAML) with macOS terminal chrome, animated `type_progress` + blinking cursor, `focus_lines` spotlight dimming, and `code_diff` emerald `+` / coral `-` refactor highlighting; **True Two-Scene Cinema Transitions** (`transition crossfade\|wipe-left\|wipe-up\|slide-left\|zoom-in DURs at Ts`) composited cleanly across GPU & CPU |
 | **Lottie JSON & 3D `.cube` LUTs** | **Zero-dependency Lottie (Bodymovin) JSON Importer (`lottie "anim.json"`)** supporting `ty:4` vector shape layers (`sh`/`rc`/`el`/`sr`/`fl`/`st`), parent nulls, and cubic-Bézier `o`/`i` keyframes on CPU & GPU; **Adobe `.cube` 3D LUT Parser + Tetrahedral Interpolation** + 4 cinema presets (`kodak`, `teal-orange`, `fuji`, `noir`) in WGSL & CPU (`< 1/255` parity) |
 | **Native Storyboard & Installers** | **1-Command Storyboard Contact Sheet (`kyne render script.kyne --contact-sheet 3x2 -o preview.png`)** with crisp per-tile `F0030 0.50s` mono badges (zero Python); **1-Line SHA-256 Verified Installers** (`install.sh` for macOS arm64 / Linux x86_64, `install.ps1` for Windows x86_64) |
 | **SVG Morphing & Beat-Sync** | **True Cubic-Bézier SVG Path Morphing (`morph_to`, `morph=0..1`)** with uniform De Casteljau subdivision & optimal closed-loop winding alignment; **Spectral-Flux Beat/BPM Analyzer (`kyne analyze`)** + zero-keyframe **`react <id> <prop> @beat\|@bass\|@energy`** modulation for camera zoom, bloom, scale, and morph |
@@ -127,7 +133,7 @@ Automatically detects OS/arch, verifies `SHA256SUMS.txt` checksums from [GitHub 
 # macOS (Apple Silicon arm64) & Linux (x86_64) — GPU tier (`kyne`)
 curl -fsSL https://raw.githubusercontent.com/bary-lab/kyne/main/install.sh | sh
 
-# Zero-GPU ultra-light CPU tier (`kyne-lite`, 1.17 MiB)
+# Zero-GPU ultra-light CPU tier (`kyne-lite`, 1.20 MiB)
 curl -fsSL https://raw.githubusercontent.com/bary-lab/kyne/main/install.sh | sh -s -- --lite
 ```
 
@@ -142,10 +148,10 @@ irm https://raw.githubusercontent.com/bary-lab/kyne/main/install.ps1 | iex
 ### 2. Or Build Both Tiers from Source (`release-lite`)
 
 ```bash
-# Ultra-light zero-GPU CPU tier (1.17 MiB)
+# Ultra-light zero-GPU CPU tier (1.20 MiB)
 cargo build --profile release-lite -p kyne-cli --no-default-features --bin kyne-lite
 
-# Full wgpu (Metal / Vulkan / DX12) GPU tier (2.56 MiB)
+# Full wgpu (Metal / Vulkan / DX12) GPU tier (2.62 MiB)
 cargo build --profile release-lite -p kyne-cli --bin kyne
 ```
 
@@ -224,14 +230,14 @@ crates/
 ├── kyne-cpu      # Linear HDR CPU compositor, mesh/grid/karaoke/audio_viz, quarter-res glass/bloom, charts, WCAG eval --autofix
 ├── kyne-gpu      # Optional wgpu 30 compute compositor (Metal/Vulkan/DX12), tight scissor, triple-buffered NV12 pack
 ├── kyne-encode   # Pure-Rust FastStart ISO-BMFF MP4 (H.264/HEVC) + pure-Rust GIF89a + Apple VT/AT FFI + FFmpeg fallback
-└── kyne-cli      # Dual binaries (`kyne` & `kyne-lite`), Slim 5-tool MCP server, `analyze`, `--contact-sheet`, `bench`, `diff`, 32-test chaos suite
+└── kyne-cli      # Dual binaries (`kyne` & `kyne-lite`), Slim 5-tool MCP server, `analyze`, `--contact-sheet`, `bench`, `diff`, 35-test chaos suite
 ```
 
 ## Verification & Quality Gates
 
 ```bash
 # Launch zero-Chromium live hot-reload interactive timeline UI (http://127.0.0.1:4173)
-./target/release-lite/kyne studio examples/09_lottie_cinema_lut_reel.kyne
+./target/release-lite/kyne studio examples/10_code_typing_transitions_reel.kyne
 
 # Export transparent 24-bit+Alpha APNG (zero FFmpeg, works on macOS/Linux/Windows!)
 ./target/release-lite/kyne render overlay.kyne --format apng -o overlay.apng
@@ -239,10 +245,10 @@ crates/
 # Analyze musical beats, BPM & spectral energy on any audio file or .kyne scene
 ./target/release-lite/kyne analyze examples/08_svg_morph_beat_sync.kyne --json
 
-# Full workspace unit + 32 cross-platform chaos/Lottie/LUT/morph/beat/APNG/subtitles/shutter/studio/MCP tests (77/77)
+# Full workspace unit + 35 cross-platform chaos/CodeBlock/Transitions/Lottie/LUT/morph/beat/APNG/subtitles/shutter/MCP tests (82/82)
 RUSTFLAGS="-D warnings" cargo test --workspace
 
-# Zero-GPU `kyne-lite` tier tests (33/33)
+# Zero-GPU `kyne-lite` tier tests (36/36)
 RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features
 
 # Zero-warning strict Clippy across all targets (GPU & Lite)

@@ -721,6 +721,14 @@ fn scale_scene_for_probe(scene: &mut Scene, s: f32) {
                 *w *= s;
                 *h *= s;
             }
+            LayerKind::CodeBlock {
+                w, h, size, radius, ..
+            } => {
+                *w *= s;
+                *h *= s;
+                *size = (*size * s).max(6.0);
+                *radius *= s;
+            }
             LayerKind::Grid {
                 w,
                 h,

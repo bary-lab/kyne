@@ -1,3 +1,4 @@
+pub mod code;
 pub mod color;
 pub mod dsl;
 pub mod lottie;
@@ -7,6 +8,10 @@ pub mod scene;
 pub mod spec;
 pub mod subtitles;
 
+pub use code::{
+    CodeLanguage, CodeToken, DiffMark, HighlightedLine, TokenKind, count_code_chars,
+    highlight_code, parse_diff_spec, parse_line_ranges, tokenize_line,
+};
 pub use color::{
     BlendMode, Fill, GradientStop, LinearRgba, Rgba8, linear_to_srgb, linear_to_srgb_u8,
     srgb_to_linear, srgb_u8_to_linear,
