@@ -87,6 +87,8 @@ Beyond synthetic A/B benchmarks, here are `kyne`'s measured full 6.0-second (`36
 | **03 · `bary` 3D Cinema Post (2.39:1)** | `1920×1080 @60` · 38.6k-triangle `bary-pro` 3D Swiss Chronometer orbit sequence (60fps sub-frame blended), 2.4× anamorphic bloom, AgX grade, bilingual cinema subtitles | **`2.24 s`** (`161.0 fps`, `11 MB`) | **`2.23 s`** (**`161.6 fps`**, **`7.4 MB`**, `-33%`) | **`181.7 fps`** (`5.50 ms/f`) | `435.1 MB` |
 | **04 · 9:16 Vertical Audio-Reactive Short** | `1080×1920 @60` · 4-pt `mesh` aurora, dot `grid`, 360° 1024-pt FFT `ring` + mirrored `bars`, `stagger=word`/`mask`, glowing `karaoke` captions, 14-track 48 kHz soundtrack | **`3.29 s`** (**`109.3 fps`**, `12 MB`) | **`3.42 s`** (`105.2 fps`, **`7.7 MB`**, `-36%`) | **`137.4 fps`** (`7.28 ms/f`) | `342.6 MB` |
 | **05 · Tech Architecture Launch Film** | `1920×1080 @60` · Architectural `lines` + 3D `perspective` floor `grid`, oscilloscope `wave`, procedural `poly`/`star` nodes, glowing SVG `trim` + `tip_glow` fiber-optic pipelines | **`2.40 s`** (`150.3 fps`, `11 MB`) | **`2.38 s`** (**`151.1 fps`**, **`7.4 MB`**, `-33%`) | **`171.3 fps`** (`5.84 ms/f`) | `293.4 MB` |
+| **06 · Live Video + Matte + 2.5D + Flexbox (`v4.0`)** | `1920×1080 @60` · Live hardware H.264+HEVC decode (`video`), MP4 AAC decode (`ExtAudioFile`), Typography Track Mattes, 2.5D perspective video tilt + specular glare, zero-math Flexbox HUD | **`7.36 s`** (`48.9 fps`, `12 MB`) | **`5.94 s`** (**`60.6 fps`**, **`7.8 MB`**, `-35%`) | `110.8 fps` (dual 1080p60 video decode) | `380 MB` |
+| **ProRes 4444 Alpha Lower-Third (`.mov`)** | `1920×1080 @60` (120f) · `bg=transparent` 32-bit straight alpha broadcast overlay -> VideoToolbox `ap4h` | — | **`0.45 s` (`266.2 fps`, ProRes 4444 α)** | — | `180 MB` |
 
 ---
 
