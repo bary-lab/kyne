@@ -1,4 +1,4 @@
-# kyne `v4.1`
+# kyne `v4.2`
 
 [![CI](https://github.com/bary-lab/kyne/actions/workflows/ci.yml/badge.svg)](https://github.com/bary-lab/kyne/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/bary-lab/kyne)](https://github.com/bary-lab/kyne/releases/latest)
@@ -7,9 +7,9 @@
 **纯 Rust 打造的 AI 原生无头 GPU 程序化视频与动效合成引擎。**
 
 > **单文件 · 零 Chromium · 零 Node · 零 Python · 无需安装 FFmpeg**  
-> **`1.09 MiB` 纯 CPU 轻量版 (`51.6 fps`) · `2.48 MiB` Metal/Vulkan/DX12 GPU 正式版 (`220.6 fps`) · 三平台预编译发布（macOS / Linux / Windows）· 硬件 MP4/HEVC 视频解码 · ProRes 4444 带 Alpha `.mov` (`266 fps`) · Flexbox · 轨道遮罩 · 2.5D 透视 · 内置 `kyne studio` · `< 1,000` Token DSL 与极简 5 工具 MCP**
+> **`1.11 MiB` 纯 CPU 轻量版 (`51.6 fps`) · `2.51 MiB` Metal/Vulkan/DX12 GPU 正式版 (`220.6 fps`) · 原生 `.srt`/`.vtt`/Whisper JSON 逐词高亮字幕 · 180° 电影快门真动态模糊 · 三平台预编译发布（macOS / Linux / Windows）· 硬件 MP4/HEVC 视频解码 · ProRes 4444 带 Alpha `.mov` (`266 fps`) · Flexbox · 轨道遮罩 · 2.5D 透视 · 内置 `kyne studio` · `< 1,000` Token DSL 与极简 5 工具 MCP**
 
-[English](./README.md) | 简体中文 · [同机实测基准报告](./BENCHMARK_REPORT.md) · [竞品深度分析](./COMPETITOR_ANALYSIS.md) · [49 版本迭代日志](./ITERATION_LOG.md)
+[English](./README.md) | 简体中文 · [同机实测基准报告](./BENCHMARK_REPORT.md) · [竞品深度分析](./COMPETITOR_ANALYSIS.md) · [50 版本迭代日志](./ITERATION_LOG.md)
 
 ![Kyne 对比传统与浏览器方案 — Apple M5 同机实测基准图](./docs/assets/ab_benchmark_charts.png)
 
@@ -49,9 +49,9 @@
 
 ---
 
-## 六大商业级 60fps 成品样例
+## 七大商业级 60fps 成品样例
 
-以下六个 6.0 秒（`360` 帧）60fps 完整成片均通过 `kyne eval`（含 WCAG 2.1 对比度检查）**零缺陷质检**，且端到端 H.264 / HEVC + AAC MP4 全部突破 60fps 实时门槛（`60.6–191.8 fps`）：
+以下七个 6.0 秒（`360` 帧）60fps 完整成片均通过 `kyne eval`（含 WCAG 2.1 对比度检查）**零缺陷质检**，且端到端 H.264 / HEVC + AAC MP4 全部突破 60fps 实时门槛（`60.6–191.8 fps`）：
 
 ### 1. Apple / Linear 风格产品发布片 — `160.7 fps` HEVC（`2.24 秒` · `6.2 MB`）/ `155.0 fps` H.264
 > 三幕转场 · 5 组 VisionOS 顶部高光倒角毛玻璃卡片 · 矢量 SVG 徽标 · 预计算散景微粒 · 缩放模糊转场 · ACES 与 1/4 分辨率 HDR 光晕 · 8 轨程序化音效（[`examples/showcase_01_product_launch.kyne`](./examples/showcase_01_product_launch.kyne)）
@@ -78,16 +78,22 @@
 
 ![样例 05：Stripe / Vercel 技术架构发布片多帧 Contact Sheet](./docs/assets/showcase_05_final.png)
 
-### 6. 实拍/3D MP4 视频轨 + 文字轨道遮罩 + 2.5D 透视 + Flexbox 综合旗舰片（`v4.0`） — `60.6 fps` HEVC（`5.94 秒` · `7.8 MB`）
-> 集齐 `v3.1–v4.0` 全部新一代能力：巨幅 `"KYNE 4.0"` 文字轨道遮罩（`mask=ID`）内部实时播放硬件解码的 1080p60 3D 视频 · 悬浮 2.5D 透视翻转视频舞台（`rx`/`ry`/`persp` + VisionOS 角度高光）· 零手算坐标嵌套 Flexbox（`row`/`col`）HUD · 双路 1080p60 H.264 + HEVC 并行硬件解码（实测 `110.8 fps`）· 原生 `ExtAudioFile` 直读 MP4 AAC 音轨驱动 1024 点 FFT 频谱（[`examples/showcase_06_video_composite_3d.kyne`](./examples/showcase_06_video_composite_3d.kyne)）
+### 6. 实拍/3D MP4 视频轨 + 文字轨道遮罩 + 2.5D 透视 + Flexbox 综合旗舰片 — `60.6 fps` HEVC（`5.94 秒` · `7.8 MB`）
+> 集齐 `v3.1–v4.2` 全部新一代能力：巨幅 `"KYNE 4.2"` 文字轨道遮罩（`mask=ID` + 青蓝流光描边）内部实时播放硬件解码的 1080p60 3D 视频 · 悬浮 2.5D 透视翻转视频舞台（`rx`/`ry`/`persp` + VisionOS 角度高光）· 零手算坐标嵌套 Flexbox（`row`/`col`）HUD · 双路 1080p60 H.264 + HEVC 并行硬件解码（实测 `110.8 fps`）· 原生 `ExtAudioFile` 直读 MP4 AAC 音轨驱动 1024 点 FFT 频谱（[`examples/showcase_06_video_composite_3d.kyne`](./examples/showcase_06_video_composite_3d.kyne)）
 
 ![样例 06：实拍视频轨、轨道遮罩、2.5D 透视与 Flexbox 自动排版多帧 Contact Sheet](./docs/assets/showcase_06_final.png)
 
+### 7. `9:16` 竖屏 AI 短视频：原生 `.srt` 逐词高亮胶囊字幕 + 180° 电影快门动态模糊（`v4.2` 旗舰片）
+> 一行 `subtitles "assets/demo_shorts.srt" style=pill accent=#38BDF8` 零依赖直读 `.srt` / `.vtt`（含内联词级时间戳）/ Whisper JSON，自动合成中英双语逐词高亮胶囊动效字幕（支持 `pill` / `karaoke` / `cinema` / `boxed` 四大样式）· GPU（独立 `fb_accum` 零污染积累）与 CPU 双端真 6 子帧 `shutter=180` 快门动态模糊 · 2.5D 毛玻璃指标舞台 · 实时 1024 点 FFT 圆环与频谱柱（[`examples/07_ai_shorts_srt_captions.kyne`](./examples/07_ai_shorts_srt_captions.kyne) · [`examples/assets/demo_shorts.srt`](./examples/assets/demo_shorts.srt)）
+
+![样例 07：9:16 AI 短视频原生 SRT 逐词高亮字幕与 180° 动态模糊多帧 Contact Sheet](./docs/assets/showcase_07_final.png)
+
 ---
 
-## 核心技术规格（`v4.1`）
+## 核心技术规格（`v4.2`）
 
-- **双档极致体量（`release-lite`）**：`kyne-lite` **`1.09 MiB`**（`< 1.5 MB`，零 GPU 纯 CPU `51.6 fps`），`kyne` 正式版 **`2.48 MiB`**（`< 5.0 MB`，`wgpu 30` Metal/Vulkan/DX12 含 Lavapipe/WARP 软件适配回退，实测 `220.6 fps` 端到端 / `233.8 fps` 纯 GPU）。
+- **双档极致体量（`release-lite`）**：`kyne-lite` **`1.11 MiB`**（`< 1.5 MB`，零 GPU 纯 CPU `51.6 fps`），`kyne` 正式版 **`2.51 MiB`**（`< 5.0 MB`，`wgpu 30` Metal/Vulkan/DX12 含 Lavapipe/WARP 软件适配回退，实测 `220.6 fps` 端到端 / `233.8 fps` 纯 GPU）。
+- **原生 `.srt`/`.vtt`/Whisper JSON 逐词高亮字幕 & 180° 真快门动态模糊**：零外部依赖解析 `.srt`、`.vtt` 与 Whisper JSON，一行 `subtitles` 指令合成 TikTok/Reels/Shorts 级中英混排逐词胶囊高光字幕；GPU 独立懒加载 `fb_accum` + CPU 同步支持多子帧 `shutter=180` 电影快门运动模糊（`shutter=0` 零额外显存与零性能回退）。
 - **零 FFmpeg 原生音视频解码与节拍检测**：直连 Apple `AVFoundation` 硬件解码外部 H.264 / HEVC / ProRes 视频轨（`video` 指令，双 1080p60 流 `110.8 fps`）+ `ExtAudioFile` 直读 MP3 / M4A / AAC / FLAC / MP4 音轨 + 频谱通量节拍与 BPM 检测（`kyne inspect --beats`）。
 - **AE 级轨道遮罩、真 2.5D 透视与零坐标 Flexbox**：零额外显存 GPU/CPU Alpha 轨道遮罩（`mask=ID` / `invert_mask=true`）、精确射线-平面逆单应性 2.5D 透视翻转（`rx` / `ry` / `persp` + 动态高光）、以及 `row` / `col` 嵌套自动排版容器。
 - **专业多格式直出（含透明通道 ProRes 4444）**：支持 `bg=transparent` 全链路真 Alpha 透明通道，原生 Apple 硬件 **ProRes 4444 (`.mov` / `ap4h`，实测 `266.2 fps`)**、HEVC/H.265（立省 30%–36% 体积）、H.264、纯 Rust Animated GIF89a 与 PNG 帧序列。
@@ -103,25 +109,25 @@
 
 ```bash
 # macOS (Apple Silicon arm64) — GPU 版 (`kyne`) 或超轻 CPU 版 (`kyne-lite`)
-curl -fL https://github.com/bary-lab/kyne/releases/download/v4.1.0/kyne-v4.1.0-macos-arm64.tar.gz | tar -xz
-./kyne-v4.1.0-macos-arm64/kyne --version
+curl -fL https://github.com/bary-lab/kyne/releases/download/v4.2.0/kyne-v4.2.0-macos-arm64.tar.gz | tar -xz
+./kyne-v4.2.0-macos-arm64/kyne --version
 
 # Linux (x86_64) — Vulkan/Lavapipe GPU 版或零 GPU `kyne-lite`
-curl -fL https://github.com/bary-lab/kyne/releases/download/v4.1.0/kyne-v4.1.0-linux-x86_64.tar.gz | tar -xz
-./kyne-v4.1.0-linux-x86_64/kyne --version
+curl -fL https://github.com/bary-lab/kyne/releases/download/v4.2.0/kyne-v4.2.0-linux-x86_64.tar.gz | tar -xz
+./kyne-v4.2.0-linux-x86_64/kyne --version
 
 # Windows (x86_64 PowerShell)
-# Invoke-WebRequest https://github.com/bary-lab/kyne/releases/download/v4.1.0/kyne-v4.1.0-windows-x86_64.zip -OutFile kyne.zip
+# Invoke-WebRequest https://github.com/bary-lab/kyne/releases/download/v4.2.0/kyne-v4.2.0-windows-x86_64.zip -OutFile kyne.zip
 # Expand-Archive kyne.zip -DestinationPath .
 ```
 
 ### 2. 或从源码构建双档可执行文件
 
 ```bash
-# 极轻纯 CPU 零 GPU 版（1.09 MiB）
+# 极轻纯 CPU 零 GPU 版（1.11 MiB）
 cargo build --profile release-lite -p kyne-cli --no-default-features --bin kyne-lite
 
-# 完整 Metal / Vulkan / DX12 GPU 正式版（2.48 MiB）
+# 完整 Metal / Vulkan / DX12 GPU 正式版（2.51 MiB）
 cargo build --profile release-lite -p kyne-cli --bin kyne
 ```
 
@@ -179,10 +185,10 @@ cargo build --profile release-lite -p kyne-cli --bin kyne
 # 导出带 32 位透明通道的 Apple ProRes 4444 .mov（实测 266 fps，直接拖入剪映/FCP/达芬奇）
 ./target/release-lite/kyne render lower_third.kyne -o overlay_alpha.mov
 
-# 全工作区单元测试 + 21 项跨平台混沌/视频解码/ProRes/Studio/MCP/一致性测试（55/55 全绿）
+# 全工作区单元测试 + 24 项跨平台混沌/字幕/快门模糊/视频解码/ProRes/Studio/MCP/一致性测试（63/63 全绿）
 RUSTFLAGS="-D warnings" cargo test --workspace
 
-# 纯 CPU 轻量版专项测试（22/22 全绿）
+# 纯 CPU 轻量版专项测试（25/25 全绿）
 RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features
 
 # 全目标零警告 Clippy 检查（GPU 与 Lite 双档）

@@ -13,10 +13,13 @@ grade aces exp=1.06 contrast=1.08 sat=1.12 vig=0.26 grain=0.010 bloom=0.34:0.76:
 grid a1_dots style=dots x=960 y=540 w=1920 h=1080 spacing=48 thickness=1.4 color=#38BDF826 fade=0.80 scroll_y=-14 t=0.0..2.12 exit=fade:0.20
 particles a1_dust x=960 y=540 w=1920 h=1080 count=32 color=#7DD3FC38 min_r=1.8 max_r=5.2 speed=22 seed=99 t=0.0..2.12 exit=fade:0.20
 
-# Giant "KYNE 4.0" Track Matte revealing live hardware-decoded 3D Swiss Chronometer video!
-text title_matte "KYNE 4.0" x=960 y=430 size=310 weight=900 fill=#FFFFFF tracking=-8.0 t=0.0..2.12 exit=fade:0.20
+# Giant "KYNE 4.2" Track Matte revealing live hardware-decoded 3D Swiss Chronometer video,
+# backed by a crisp luminous silhouette rim so every letterform stays razor-legible over dark shadows!
+text title_rim "KYNE 4.2" x=960 y=430 size=306 weight=900 fill=#7DD3FC52 glow=20:#38BDF870 tracking=-8.0 t=0.0..2.12 exit=fade:0.20
+anim title_rim.scale 0.90 -> 1.02 t=0.0..1.90 ease=out_cubic
+text title_matte "KYNE 4.2" x=960 y=430 size=306 weight=900 fill=#FFFFFF tracking=-8.0 t=0.0..2.12 exit=fade:0.20
 anim title_matte.scale 0.90 -> 1.02 t=0.0..1.90 ease=out_cubic
-video matte_vid src="examples/out/showcase_03_bary_cinema.mp4" x=960 y=430 w=1920 h=1080 fit=cover trim=1.2..5.0 mask=title_matte t=0.0..2.12 exit=fade:0.20
+video matte_vid src="examples/out/showcase_03_bary_cinema.mp4" x=960 y=396 w=1960 h=1102 fit=cover trim=1.4..5.2 mask=title_matte t=0.0..2.12 exit=fade:0.20
 
 # Sub-headline Track Matte revealing animated liquid 4-point mesh aurora!
 text sub_matte "NEXT-GEN VIDEO ENGINE" x=960 y=664 size=82 weight=900 fill=#FFFFFF tracking=4.0 t=0.0..2.12 exit=fade:0.20
@@ -33,30 +36,30 @@ circle a2_glow x=660 y=540 r=560 fill=radial(#38BDF826,#04071100) blend=screen t
 text a2_hdr "2.5D Perspective Stage · Flexbox HUD" x=960 y=118 size=50 weight=700 fill=linear(90,#FFFFFF,#7DD3FC) tracking=-1.4 stagger=word t=2.10..4.18 enter=slide_up:0.40 exit=fade:0.20
 
 # Floating 2.5D Perspective-Tilted Live Video Player with VisionOS Specular Glare!
-video stage_vid src="examples/out/showcase_03_bary_cinema.mp4" x=670 y=566 w=1040 h=586 r=30 fit=cover trim=1.5..5.5 rx=12 ry=-24 persp=1150 t=2.12..4.18 enter=fade:0.35 exit=fade:0.20
+video stage_vid src="examples/out/showcase_03_bary_cinema.mp4" x=645 y=566 w=1000 h=564 r=30 fit=cover trim=1.5..5.5 rx=12 ry=-24 persp=1150 t=2.12..4.18 enter=fade:0.35 exit=fade:0.20
 anim stage_vid.ry -24 -> 10 t=2.15..4.10 ease=in_out_cubic
 anim stage_vid.rx 12 -> -4 t=2.15..4.10 ease=in_out_cubic
 
 # Right Side Zero-Coordinate-Math Flexbox Column HUD (3 stacked frosted cards + nested cols!)
-col hud_col x=1535 y=566 gap=24 align=center t=2.16..4.18 enter=slide_left:0.45 exit=fade:0.20
-  rect h1_card parent=hud_col w=480 h=174 r=24 fill=#0B1328DD stroke=#38BDF866:1.6 backdrop_blur=20 shadow=0:16:40:#00000099
-  rect h2_card parent=hud_col w=480 h=174 r=24 fill=#11132ADD stroke=#A855F766:1.6 backdrop_blur=20 shadow=0:16:40:#00000099
-  rect h3_card parent=hud_col w=480 h=174 r=24 fill=#0A1922DD stroke=#34D39966:1.6 backdrop_blur=20 shadow=0:16:40:#00000099
+col hud_col x=1540 y=566 gap=22 align=center t=2.16..4.18 enter=slide_left:0.45 exit=fade:0.20
+  rect h1_card parent=hud_col w=520 h=188 r=24 fill=#0B1328DD stroke=#38BDF877:1.8 backdrop_blur=20 shadow=0:16:40:#00000099
+  rect h2_card parent=hud_col w=520 h=188 r=24 fill=#11132ADD stroke=#A855F777:1.8 backdrop_blur=20 shadow=0:16:40:#00000099
+  rect h3_card parent=hud_col w=520 h=188 r=24 fill=#0A1922DD stroke=#34D39977:1.8 backdrop_blur=20 shadow=0:16:40:#00000099
 
-col h1_in parent=h1_card gap=10 align=center
-  text h1_k "AVFOUNDATION HW" parent=h1_in size=15 weight=600 fill=#7DD3FC mono=true tracking=1.6
-  text h1_v "Live MP4 + HEVC" parent=h1_in size=34 weight=700 fill=#FFFFFF
-  text h1_s "110+ fps Dual-Stream Decode" parent=h1_in size=18 fill=#CBD5E1
+col h1_in parent=h1_card gap=12 align=center
+  text h1_k "AVFOUNDATION HW" parent=h1_in size=21 weight=700 fill=#7DD3FC mono=true tracking=1.4
+  text h1_v "Live MP4 + HEVC" parent=h1_in size=38 weight=800 fill=#FFFFFF
+  text h1_s "110+ fps Dual-Stream Decode" parent=h1_in size=23 weight=500 fill=#E2E8F0
 
-col h2_in parent=h2_card gap=10 align=center
-  text h2_k "PRORES 4444 ALPHA" parent=h2_in size=15 weight=600 fill=#D8B4FE mono=true tracking=1.6
-  text h2_v "266 fps .mov α" parent=h2_in size=34 weight=700 fill=#FFFFFF
-  text h2_s "Final Cut · Resolve Ready" parent=h2_in size=18 fill=#CBD5E1
+col h2_in parent=h2_card gap=12 align=center
+  text h2_k "PRORES 4444 ALPHA" parent=h2_in size=21 weight=700 fill=#E9D5FF mono=true tracking=1.4
+  text h2_v "266 fps .mov α" parent=h2_in size=38 weight=800 fill=#FFFFFF
+  text h2_s "Final Cut · Resolve Ready" parent=h2_in size=23 weight=500 fill=#E2E8F0
 
-col h3_in parent=h3_card gap=10 align=center
-  text h3_k "KYNE STUDIO" parent=h3_in size=15 weight=600 fill=#6EE7B7 mono=true tracking=1.6
-  text h3_v "Zero-Chrome UI" parent=h3_in size=34 weight=700 fill=#FFFFFF
-  text h3_s "Live Hot-Reload Timeline" parent=h3_in size=18 fill=#CBD5E1
+col h3_in parent=h3_card gap=12 align=center
+  text h3_k "KYNE STUDIO" parent=h3_in size=21 weight=700 fill=#6EE7B7 mono=true tracking=1.4
+  text h3_v "Zero-Chrome UI" parent=h3_in size=38 weight=800 fill=#FFFFFF
+  text h3_s "Live Hot-Reload Timeline" parent=h3_in size=23 weight=500 fill=#E2E8F0
 
 trans t_act2 type=wipe_left t=4.04..4.32
 
@@ -71,7 +74,7 @@ col a3_page x=960 y=540 gap=28 align=center t=4.18..6.0 enter=fade:0.35
     video v_left parent=a3_vids src="examples/out/showcase_03_bary_cinema.mp4" w=740 h=416 r=26 fit=cover trim=2.2..5.5
     video v_right parent=a3_vids src="examples/out/showcase_05_tech_architecture_hevc.mp4" w=740 h=416 r=26 fit=cover trim=3.2..5.8
   audio_viz a3_eq parent=a3_page style=bars w=1280 h=136 bars=44 fill=linear(90,#38BDF8,#818CF8,#F472B6) mirror=true gain=2.2
-  text a3_cmd "kyne studio film.kyne   ·   kyne render --codec h264|hevc|prores" parent=a3_page size=20 weight=600 fill=#CBD5E1 mono=true tracking=0.8
+  text a3_cmd "kyne studio film.kyne   ·   kyne render --codec h264|hevc|prores" parent=a3_page size=23 weight=600 fill=#E2E8F0 mono=true tracking=0.6
 
 # ==================== NATIVE EXT-AUDIO MP4 SOUNDTRACK + IMPACT SFX ====================
 audio mp4_music src="examples/out/showcase_04_vertical_short.mp4" t=0.0 dur=6.0 vol=-4db fade=0.08:0.12

@@ -4,6 +4,9 @@ use crate::scene::{
     EnterExit, FitMode, GridStyle, Layer, LayerKind, ParticlesConfig, Scene, Shadow, StackAlign,
     StackDir, Stroke, TextAlign, TextStagger, ToneMap, Transition, TransitionKind,
 };
+use crate::subtitles::{
+    SubtitleConfig, SubtitleStyle, parse_subtitles, synthesize_subtitle_layers,
+};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -180,6 +183,9 @@ fn parse_script_into(
             "anim" => scene.animations.push(parse_anim(&tokens[1..], line_no)?),
             "trans" => scene.transitions.push(parse_trans(&tokens[1..], line_no)?),
             "audio" => scene.audio.push(parse_audio(&tokens[1..], line_no)?),
+            "subtitles" | "subs" | "captions" => {
+                parse_subtitles_directive(&tokens[1..], base_dir, scene, line_no)?;
+            }
             other => {
                 return Err(ParseError {
                     line: line_no,
@@ -816,6 +822,7 @@ fn parse_text(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
         .map_err(|message| ParseError { line, message })?
         .clamp(0.0, 1.0);
     let highlight = kv.get("highlight").and_then(|v| Fill::parse(v));
+    let active_pill = kv.get("pill").and_then(|v| Rgba8::parse_hex(v));
     let glow = kv.get("glow").and_then(|v| parse_glow(v));
     let mut layer = Layer::new(
         id,
@@ -835,6 +842,7 @@ fn parse_text(tokens: &[String], line: usize) -> Result<Layer, ParseError> {
             stagger,
             karaoke,
             highlight,
+            active_pill,
             glow,
         },
     );
@@ -1589,6 +1597,108 @@ fn parse_audio(tokens: &[String], line: usize) -> Result<AudioTrack, ParseError>
     track.lowpass_hz = kv.get("lowpass").and_then(|v| v.parse::<f32>().ok());
     track.highpass_hz = kv.get("highpass").and_then(|v| v.parse::<f32>().ok());
     Ok(track)
+}
+
+fn parse_subtitles_directive(
+    tokens: &[String],
+    base_dir: Option<&Path>,
+    scene: &mut Scene,
+    line: usize,
+) -> Result<(), ParseError> {
+    let (pos, kv) = parse_kv(tokens);
+    let (id_prefix, raw_src) = if let Some(src) = kv.get("src") {
+        let prefix = pos.first().copied().unwrap_or("sub");
+        (prefix.to_string(), *src)
+    } else if pos.len() >= 2 {
+        (pos[0].to_string(), pos[1])
+    } else if let Some(first) = pos.first() {
+        ("sub".to_string(), *first)
+    } else {
+        return Err(ParseError {
+            line,
+            message: "subtitles requires a `.srt`, `.vtt`, or `.json` file path".into(),
+        });
+    };
+
+    let p = Path::new(raw_src);
+    let resolved = if p.is_absolute() {
+        p.to_path_buf()
+    } else if let Some(base) = base_dir {
+        let candidate = base.join(p);
+        if candidate.exists() {
+            candidate
+        } else {
+            p.to_path_buf()
+        }
+    } else {
+        p.to_path_buf()
+    };
+
+    let text = std::fs::read_to_string(&resolved).map_err(|e| ParseError {
+        line,
+        message: format!("subtitles `{}` failed: {e}", resolved.display()),
+    })?;
+    let cues = parse_subtitles(&text).map_err(|message| ParseError { line, message })?;
+
+    let mut cfg = SubtitleConfig {
+        id_prefix,
+        ..Default::default()
+    };
+    if let Some(v) = kv.get("x").and_then(|s| s.parse::<f32>().ok())
+        && v.is_finite()
+    {
+        cfg.x = Some(v);
+    }
+    if let Some(v) = kv.get("y").and_then(|s| s.parse::<f32>().ok())
+        && v.is_finite()
+    {
+        cfg.y = Some(v);
+    }
+    if let Some(v) = kv.get("size").and_then(|s| s.parse::<f32>().ok())
+        && v.is_finite()
+    {
+        cfg.size = Some(v);
+    }
+    if let Some(v) = kv.get("weight").and_then(|s| s.parse::<u16>().ok()) {
+        cfg.weight = v.clamp(100, 900);
+    }
+    if let Some(st) = kv.get("style") {
+        cfg.style = SubtitleStyle::parse(st);
+    }
+    if let Some(acc) = kv.get("accent").and_then(|s| Rgba8::parse_hex(s)) {
+        cfg.accent = acc;
+    }
+    if let Some(fill) = kv.get("fill").and_then(|s| Fill::parse(s)) {
+        cfg.fill = Some(fill);
+    }
+    if let Some(bg) = kv.get("bg").and_then(|s| Rgba8::parse_hex(s)) {
+        cfg.bg_color = Some(bg);
+    }
+    if let Some(mw) = kv.get("max_words").and_then(|s| s.parse::<usize>().ok()) {
+        cfg.max_words = mw.clamp(1, 24);
+    }
+    if let Some(font) = kv.get("font") {
+        cfg.font = Some((*font).to_string());
+    }
+    if let Some(sm) = kv.get("safe_margin").and_then(|s| s.parse::<f32>().ok())
+        && sm.is_finite()
+    {
+        cfg.safe_margin = Some(sm);
+    }
+    if let Some(mw) = kv.get("max_w").and_then(|s| s.parse::<f32>().ok())
+        && mw.is_finite()
+    {
+        cfg.max_width = Some(mw);
+    }
+    if let Some(z) = kv.get("z").and_then(|s| s.parse::<i32>().ok()) {
+        cfg.z_index = z;
+    }
+
+    let (sub_layers, sub_anims) =
+        synthesize_subtitle_layers(&cues, &cfg, scene.canvas.width, scene.canvas.height);
+    scene.layers.extend(sub_layers);
+    scene.animations.extend(sub_anims);
+    Ok(())
 }
 
 #[cfg(test)]

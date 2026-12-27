@@ -12,7 +12,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 const UNIFORM_SLOT_BYTES: u64 = 512; // >= 256-byte minUniformBufferOffsetAlignment & > sizeof(GpuUniforms)=320
-const MAX_PASSES_PER_FRAME: usize = 256;
+const INITIAL_UNIFORM_SLOTS: usize = 512;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -83,9 +83,12 @@ pub struct GpuRenderer {
     width: u32,
     height: u32,
     uniform_ring: wgpu::Buffer,
+    uniform_capacity_slots: usize,
     fb_a: wgpu::Buffer,
     fb_b: wgpu::Buffer,
     fb_c: wgpu::Buffer,
+    fb_accum: wgpu::Buffer,
+    fb_accum_bytes: u64,
     overlay_buf: wgpu::Buffer,
     overlay_capacity_bytes: usize,
     out_rgba8: wgpu::Buffer,
@@ -162,6 +165,7 @@ impl GpuRenderer {
                 storage_entry(3, true),
                 storage_entry(4, false),
                 storage_entry(5, false),
+                storage_entry(6, false),
             ],
         });
 
@@ -180,16 +184,17 @@ impl GpuRenderer {
             cache: None,
         });
 
+        let uniform_capacity_slots = INITIAL_UNIFORM_SLOTS;
         let uniform_ring = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("kyne-uniform-ring"),
-            size: UNIFORM_SLOT_BYTES * MAX_PASSES_PER_FRAME as u64,
+            size: UNIFORM_SLOT_BYTES * uniform_capacity_slots as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
         let overlay_capacity_bytes =
             ((width.max(1) as usize) * (height.max(1) as usize) * 4 * 2).max(16 * 1024 * 1024);
-        let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_bufs, bind_group) =
+        let (fb_a, fb_b, fb_c, fb_accum, overlay_buf, out_rgba8, readback_bufs, bind_group) =
             create_frame_resources(
                 &device,
                 &bind_group_layout,
@@ -207,9 +212,12 @@ impl GpuRenderer {
             width,
             height,
             uniform_ring,
+            uniform_capacity_slots,
             fb_a,
             fb_b,
             fb_c,
+            fb_accum,
+            fb_accum_bytes: 16,
             overlay_buf,
             overlay_capacity_bytes,
             out_rgba8,
@@ -231,7 +239,7 @@ impl GpuRenderer {
         }
         let overlay_capacity_bytes =
             ((width.max(1) as usize) * (height.max(1) as usize) * 4 * 2).max(16 * 1024 * 1024);
-        let (fb_a, fb_b, fb_c, overlay_buf, out_rgba8, readback_bufs, bind_group) =
+        let (fb_a, fb_b, fb_c, fb_accum, overlay_buf, out_rgba8, readback_bufs, bind_group) =
             create_frame_resources(
                 &self.device,
                 &self.bind_group_layout,
@@ -245,6 +253,8 @@ impl GpuRenderer {
         self.fb_a = fb_a;
         self.fb_b = fb_b;
         self.fb_c = fb_c;
+        self.fb_accum = fb_accum;
+        self.fb_accum_bytes = 16;
         self.overlay_buf = overlay_buf;
         self.overlay_capacity_bytes = overlay_capacity_bytes;
         self.out_rgba8 = out_rgba8;
@@ -252,6 +262,20 @@ impl GpuRenderer {
         self.bind_group = bind_group;
         self.patch_cache.clear();
         self.last_overlay_chunks.clear();
+    }
+
+    fn rebuild_bind_group(&mut self) {
+        self.bind_group = build_bind_group(
+            &self.device,
+            &self.bind_group_layout,
+            &self.uniform_ring,
+            &self.fb_a,
+            &self.fb_b,
+            &self.overlay_buf,
+            &self.out_rgba8,
+            &self.fb_c,
+            &self.fb_accum,
+        );
     }
 
     /// Stream an entire sequence directly as GPU-packed BT.709 NV12 frames (`3.11 MB` at 1080p)
@@ -471,11 +495,7 @@ impl GpuRenderer {
     ) -> wgpu::SubmissionIndex {
         let fps = scene.canvas.fps.max(1) as f32;
         let base_t = frame_index as f32 / fps;
-        let samples = if scene.canvas.shutter_angle > 1.0 && scene.canvas.motion_samples > 1 {
-            scene.canvas.motion_samples.min(16)
-        } else {
-            1
-        };
+        let samples = scene.canvas.effective_motion_samples();
 
         let mut passes: Vec<GpuUniforms> = Vec::with_capacity(32);
         let mut overlay_chunks: Vec<OverlayChunk> = Vec::with_capacity(16);
@@ -573,7 +593,21 @@ impl GpuRenderer {
             passes.push(pg);
         }
 
-        // Grow ONLY overlay_buf & bind_group if needed — never touch in-flight readback_bufs!
+        // Grow ONLY overlay_buf, uniform_ring, or lazy fb_accum if needed — never touch in-flight readback_bufs!
+        let mut need_rebind = false;
+        if samples > 1 {
+            let need_accum_bytes = (self.width.max(1) as u64) * (self.height.max(1) as u64) * 16;
+            if self.fb_accum_bytes < need_accum_bytes {
+                self.fb_accum = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("kyne-fb-accum"),
+                    size: need_accum_bytes,
+                    usage: wgpu::BufferUsages::STORAGE,
+                    mapped_at_creation: false,
+                });
+                self.fb_accum_bytes = need_accum_bytes;
+                need_rebind = true;
+            }
+        }
         if overlay_total_bytes > self.overlay_capacity_bytes {
             let new_cap = overlay_total_bytes.next_power_of_two();
             self.overlay_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -583,41 +617,22 @@ impl GpuRenderer {
                 mapped_at_creation: false,
             });
             self.overlay_capacity_bytes = new_cap;
-            self.bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("kyne_bg"),
-                layout: &self.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: &self.uniform_ring,
-                            offset: 0,
-                            size: std::num::NonZeroU64::new(std::mem::size_of::<GpuUniforms>() as u64),
-                        }),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: self.fb_a.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: self.fb_b.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: self.overlay_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: self.out_rgba8.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: self.fb_c.as_entire_binding(),
-                    },
-                ],
-            });
             self.last_overlay_chunks.clear();
+            need_rebind = true;
+        }
+        if passes.len() > self.uniform_capacity_slots {
+            let new_slots = passes.len().next_power_of_two();
+            self.uniform_ring = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("kyne-uniform-ring"),
+                size: UNIFORM_SLOT_BYTES * new_slots as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.uniform_capacity_slots = new_slots;
+            need_rebind = true;
+        }
+        if need_rebind {
+            self.rebuild_bind_group();
         }
 
         // Prefix-preserving GPU overlay upload: skips CPU memcpy AND GPU upload for unchanged
@@ -651,7 +666,7 @@ impl GpuRenderer {
                 .push((ch.sig, ch.bytes.as_slice().len()));
         }
 
-        let pass_count = passes.len().min(MAX_PASSES_PER_FRAME);
+        let pass_count = passes.len();
         let mut ring_bytes = vec![0u8; pass_count * UNIFORM_SLOT_BYTES as usize];
         for (i, u) in passes.iter().take(pass_count).enumerate() {
             let dst = i * UNIFORM_SLOT_BYTES as usize;
@@ -1458,6 +1473,7 @@ fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
             reveal,
             stagger,
             karaoke,
+            active_pill,
             glow,
             ..
         } => {
@@ -1468,6 +1484,7 @@ fn overlay_cache_key(ev: &EvaluatedLayer, t: f32) -> Option<u64> {
             reveal.to_bits().hash(&mut h);
             (*stagger as u8).hash(&mut h);
             karaoke.to_bits().hash(&mut h);
+            active_pill.map(|c| [c.r, c.g, c.b, c.a]).hash(&mut h);
             glow.is_some().hash(&mut h);
             Some(h.finish())
         }
@@ -1530,6 +1547,58 @@ fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_bind_group(
+    device: &wgpu::Device,
+    bgl: &wgpu::BindGroupLayout,
+    uniform_ring: &wgpu::Buffer,
+    fb_a: &wgpu::Buffer,
+    fb_b: &wgpu::Buffer,
+    overlay_buf: &wgpu::Buffer,
+    out_rgba8: &wgpu::Buffer,
+    fb_c: &wgpu::Buffer,
+    fb_accum: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("kyne-bg"),
+        layout: bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: uniform_ring,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(std::mem::size_of::<GpuUniforms>() as u64),
+                }),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: fb_a.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: fb_b.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: overlay_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: out_rgba8.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: fb_c.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: fb_accum.as_entire_binding(),
+            },
+        ],
+    })
+}
+
 #[allow(clippy::type_complexity)]
 fn create_frame_resources(
     device: &wgpu::Device,
@@ -1539,6 +1608,7 @@ fn create_frame_resources(
     height: u32,
     overlay_capacity_bytes: usize,
 ) -> (
+    wgpu::Buffer,
     wgpu::Buffer,
     wgpu::Buffer,
     wgpu::Buffer,
@@ -1566,6 +1636,13 @@ fn create_frame_resources(
     let fb_c = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("kyne-fb-c"),
         size: hdr_bytes,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    // Tiny 16-byte placeholder; lazily allocated to full hdr_bytes ONLY when shutter > 0!
+    let fb_accum = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("kyne-fb-accum-stub"),
+        size: 16,
         usage: wgpu::BufferUsages::STORAGE,
         mapped_at_creation: false,
     });
@@ -1602,45 +1679,23 @@ fn create_frame_resources(
         }),
     ];
 
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("kyne-bg"),
-        layout: bgl,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: uniform_ring,
-                    offset: 0,
-                    size: wgpu::BufferSize::new(std::mem::size_of::<GpuUniforms>() as u64),
-                }),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: fb_a.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: fb_b.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: overlay_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: out_rgba8.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: fb_c.as_entire_binding(),
-            },
-        ],
-    });
+    let bind_group = build_bind_group(
+        device,
+        bgl,
+        uniform_ring,
+        &fb_a,
+        &fb_b,
+        &overlay_buf,
+        &out_rgba8,
+        &fb_c,
+        &fb_accum,
+    );
 
     (
         fb_a,
         fb_b,
         fb_c,
+        fb_accum,
         overlay_buf,
         out_rgba8,
         readback_bufs,

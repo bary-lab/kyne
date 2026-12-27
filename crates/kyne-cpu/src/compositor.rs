@@ -16,11 +16,7 @@ use kyne_vector::{
 pub fn render_frame(scene: &Scene, frame_index: u32) -> FrameBuffer {
     let fps = scene.canvas.fps.max(1) as f32;
     let base_t = frame_index as f32 / fps;
-    let samples = if scene.canvas.shutter_angle > 1.0 && scene.canvas.motion_samples > 1 {
-        scene.canvas.motion_samples.min(16)
-    } else {
-        1
-    };
+    let samples = scene.canvas.effective_motion_samples();
 
     let mut fb = if samples == 1 {
         render_frame_at_time(scene, base_t)
@@ -338,6 +334,7 @@ fn estimate_layer_screen_bounds(
             mono,
             tabular,
             stagger,
+            active_pill,
             glow,
             ..
         } => {
@@ -358,11 +355,12 @@ fn estimate_layer_screen_bounds(
             let m = layout_text(content, &style, false);
             let extra_y = if *stagger != TextStagger::None { *size * 0.9 } else { 0.0 };
             let glow_pad = glow.map_or(0.0, |g| g.blur * 2.5 + 8.0);
+            let pill_pad = if active_pill.is_some() { *size * 0.36 } else { 0.0 };
             (
-                m.min_x - *size * 0.25 - glow_pad,
-                m.min_y - *size * 0.30 - glow_pad,
-                m.max_x + *size * 0.25 + glow_pad,
-                m.max_y + *size * 0.25 + extra_y + glow_pad,
+                m.min_x - *size * 0.25 - glow_pad - pill_pad,
+                m.min_y - *size * 0.30 - glow_pad - pill_pad,
+                m.max_x + *size * 0.25 + glow_pad + pill_pad,
+                m.max_y + *size * 0.25 + extra_y + glow_pad + pill_pad,
             )
         }
         LayerKind::Svg { w, h, .. }
@@ -504,6 +502,7 @@ fn render_evaluated_layer(
             stagger,
             karaoke,
             highlight,
+            active_pill,
             glow,
         } => {
             let style = TextStyle {
@@ -530,6 +529,7 @@ fn render_evaluated_layer(
                 *stagger,
                 *karaoke,
                 highlight.as_ref(),
+                *active_pill,
                 opacity,
                 layer.blend,
             );
@@ -1533,6 +1533,7 @@ fn draw_text_layer(
     stagger: TextStagger,
     karaoke: f32,
     highlight: Option<&Fill>,
+    active_pill: Option<Rgba8>,
     opacity: f32,
     blend: BlendMode,
 ) {
@@ -1566,6 +1567,11 @@ fn draw_text_layer(
         let grad_w = (layout.max_x - layout.min_x).max(1.0);
         let grad_h = (layout.max_y - layout.min_y).max(1.0);
         let total_chars = layout.total_chars.max(1) as f32;
+        let pill_word_idx = if karaoke > 1e-4 && active_pill.is_some() {
+            Some(((karaoke * total_words as f32).floor() as usize).min(total_words.saturating_sub(1)))
+        } else {
+            None
+        };
 
         let glyph_kinematics = |idx: usize, g: &kyne_vector::PositionedGlyph| -> (f32, f32, Option<i32>, bool) {
             let (unit_idx, unit_total) = match stagger {
@@ -1580,8 +1586,17 @@ fn draw_text_layer(
             };
             let mut k_active = false;
             let mut k_pop_dy = 0.0f32;
-            if karaoke > 1e-4 && highlight.is_some() {
-                let w_pos = word_map.get(idx).copied().unwrap_or(0) as f32 / total_words.max(1) as f32;
+            let w_idx = word_map.get(idx).copied().unwrap_or(0);
+            if let Some(target_w) = pill_word_idx {
+                if w_idx == target_w {
+                    k_active = true;
+                    let w_pos = target_w as f32 / total_words.max(1) as f32;
+                    let w_step = 1.0 / total_words.max(1) as f32;
+                    let local_k = ((karaoke - w_pos) / w_step.max(0.05)).clamp(0.0, 1.0);
+                    k_pop_dy = -(local_k * std::f32::consts::PI).sin() * (eff_size * 0.06);
+                }
+            } else if karaoke > 1e-4 && highlight.is_some() {
+                let w_pos = w_idx as f32 / total_words.max(1) as f32;
                 let w_step = 1.0 / total_words.max(1) as f32;
                 if karaoke >= w_pos + w_step * 0.15 {
                     k_active = true;
@@ -1594,14 +1609,14 @@ fn draw_text_layer(
             (rev_alpha, rise_dy + k_pop_dy, clip_bottom, k_active)
         };
 
-        // Optional crisp drop shadow
+        // Optional crisp drop shadow (skip active pill word so pill text stays razor-clean)
         if let Some(sh) = shadow {
             let sh_fill = Fill::solid(sh.color);
             if sh.blur > 0.8 {
                 let mut sh_buf = FrameBuffer::new(fb.width, fb.height);
                 for (gi, g) in layout.glyphs.iter().enumerate() {
-                    let (rev_alpha, dy_off, clip_bot, _) = glyph_kinematics(gi, g);
-                    if rev_alpha <= 1e-4 {
+                    let (rev_alpha, dy_off, clip_bot, k_active) = glyph_kinematics(gi, g);
+                    if rev_alpha <= 1e-4 || (pill_word_idx.is_some() && k_active) {
                         continue;
                     }
                     if let Some(ref mask) = g.mask {
@@ -1627,8 +1642,8 @@ fn draw_text_layer(
                 composite_over(fb, &sh_buf, BlendMode::Normal);
             } else {
                 for (gi, g) in layout.glyphs.iter().enumerate() {
-                    let (rev_alpha, dy_off, clip_bot, _) = glyph_kinematics(gi, g);
-                    if rev_alpha <= 1e-4 {
+                    let (rev_alpha, dy_off, clip_bot, k_active) = glyph_kinematics(gi, g);
+                    if rev_alpha <= 1e-4 || (pill_word_idx.is_some() && k_active) {
                         continue;
                     }
                     if let Some(ref mask) = g.mask {
@@ -1651,6 +1666,23 @@ fn draw_text_layer(
                     }
                 }
             }
+        }
+
+        // Optional viral TikTok/Reels active-word rounded accent highlight pill!
+        if let (Some(pill_col), Some(target_w)) = (active_pill, pill_word_idx) {
+            draw_active_word_pill(
+                fb,
+                &layout.glyphs,
+                &word_map,
+                target_w,
+                xform.tx,
+                xform.ty,
+                eff_size,
+                &glyph_kinematics,
+                pill_col,
+                opacity,
+                blend,
+            );
         }
 
         // Optional additive optical neon text glow (on karaoke lines, glow tracks highlighted words!)
@@ -1715,6 +1747,11 @@ fn draw_text_layer(
         let layout = layout_text(content, style, true);
         let word_map = compute_word_indices(&layout.glyphs);
         let total_words = word_map.iter().copied().max().unwrap_or(0) + 1;
+        let pill_word_idx = if karaoke > 1e-4 && active_pill.is_some() {
+            Some(((karaoke * total_words as f32).floor() as usize).min(total_words.saturating_sub(1)))
+        } else {
+            None
+        };
         let pad = (blur * 2.0 + style.size * 0.9 + 16.0).ceil() as i32;
         let lx0 = layout.min_x.floor() as i32 - pad;
         let ly0 = layout.min_y.floor() as i32 - pad;
@@ -1724,6 +1761,29 @@ fn draw_text_layer(
         let total_chars = layout.total_chars.max(1) as f32;
         let grad_w = (layout.max_x - layout.min_x).max(1.0);
         let grad_h = (layout.max_y - layout.min_y).max(1.0);
+        if let (Some(pill_col), Some(target_w)) = (active_pill, pill_word_idx) {
+            let local_kin = |idx: usize, g: &kyne_vector::PositionedGlyph| -> (f32, f32, Option<i32>, bool) {
+                let (unit_idx, unit_total) = match stagger {
+                    TextStagger::Word => (word_map.get(idx).copied().unwrap_or(0), total_words.max(1) as f32),
+                    _ => (g.char_index, total_chars),
+                };
+                let (a, dy) = kinetic_reveal(unit_idx, unit_total, reveal, stagger, style.size);
+                (a, dy, None, word_map.get(idx).copied().unwrap_or(0) == target_w)
+            };
+            draw_active_word_pill(
+                &mut local_fb,
+                &layout.glyphs,
+                &word_map,
+                target_w,
+                -(lx0 as f32),
+                -(ly0 as f32),
+                style.size,
+                &local_kin,
+                pill_col,
+                1.0,
+                BlendMode::Normal,
+            );
+        }
         for (gi, g) in layout.glyphs.iter().enumerate() {
             let (unit_idx, unit_total) = match stagger {
                 TextStagger::Word => (word_map.get(gi).copied().unwrap_or(0), total_words.max(1) as f32),
@@ -1733,11 +1793,14 @@ fn draw_text_layer(
             if rev_alpha <= 1e-4 {
                 continue;
             }
-            let active_fill = if karaoke > 1e-4
-                && let Some(hl) = highlight
-                && karaoke >= (word_map.get(gi).copied().unwrap_or(0) as f32 / total_words.max(1) as f32) + 0.02
-            {
-                hl
+            let w_idx = word_map.get(gi).copied().unwrap_or(0);
+            let is_hl = if let Some(target_w) = pill_word_idx {
+                w_idx == target_w
+            } else {
+                karaoke > 1e-4 && karaoke >= (w_idx as f32 / total_words.max(1) as f32) + 0.02
+            };
+            let active_fill = if is_hl {
+                highlight.unwrap_or(fill)
             } else {
                 fill
             };
@@ -1766,27 +1829,123 @@ fn draw_text_layer(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_active_word_pill<F>(
+    fb: &mut FrameBuffer,
+    glyphs: &[kyne_vector::PositionedGlyph],
+    word_map: &[usize],
+    target_word: usize,
+    origin_x: f32,
+    origin_y: f32,
+    eff_size: f32,
+    kinematics: &F,
+    pill_color: Rgba8,
+    opacity: f32,
+    blend: BlendMode,
+) where
+    F: Fn(usize, &kyne_vector::PositionedGlyph) -> (f32, f32, Option<i32>, bool),
+{
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut max_alpha = 0.0f32;
+
+    for (gi, g) in glyphs.iter().enumerate() {
+        if g.ch.is_whitespace() || word_map.get(gi).copied().unwrap_or(usize::MAX) != target_word {
+            continue;
+        }
+        let (rev_alpha, dy_off, _, _) = kinematics(gi, g);
+        if rev_alpha <= 1e-4 {
+            continue;
+        }
+        max_alpha = max_alpha.max(rev_alpha);
+        let base_y = origin_y + g.baseline_y + dy_off;
+        if let Some(ref mask) = g.mask {
+            let gx0 = origin_x + g.x + mask.x as f32;
+            let gx1 = gx0 + mask.width as f32;
+            let gy0 = (base_y + mask.y as f32).min(base_y - eff_size * 0.78);
+            let gy1 = (base_y + mask.y as f32 + mask.height as f32).max(base_y + eff_size * 0.22);
+            min_x = min_x.min(gx0);
+            max_x = max_x.max(gx1);
+            min_y = min_y.min(gy0);
+            max_y = max_y.max(gy1);
+        }
+    }
+
+    if !min_x.is_finite() || max_x <= min_x || max_alpha <= 1e-4 {
+        return;
+    }
+
+    let pad_x = (eff_size * 0.22).max(6.0);
+    let pad_y = (eff_size * 0.12).max(4.0);
+    let px0 = min_x - pad_x;
+    let px1 = max_x + pad_x;
+    let py0 = min_y - pad_y;
+    let py1 = max_y + pad_y;
+    let cx = 0.5 * (px0 + px1);
+    let cy = 0.5 * (py0 + py1);
+    let hw = 0.5 * (px1 - px0);
+    let hh = 0.5 * (py1 - py0);
+    let radius = (eff_size * 0.24).min(hh).min(hw);
+
+    let ix0 = ((px0 - 2.0).floor() as i32).max(0) as usize;
+    let iy0 = ((py0 - 2.0).floor() as i32).max(0) as usize;
+    let ix1 = ((px1 + 2.0).ceil() as i32).min(fb.width as i32).max(0) as usize;
+    let iy1 = ((py1 + 2.0).ceil() as i32).min(fb.height as i32).max(0) as usize;
+    if ix1 <= ix0 || iy1 <= iy0 {
+        return;
+    }
+
+    let col = pill_color.to_linear();
+    let eff_op = (opacity * max_alpha).clamp(0.0, 1.0);
+    let w_usize = fb.width as usize;
+
+    for y in iy0..iy1 {
+        let py = y as f32 + 0.5 - cy;
+        let row_off = y * w_usize;
+        for x in ix0..ix1 {
+            let px = x as f32 + 0.5 - cx;
+            let d = sd_rounded_box(px, py, hw, hh, radius);
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            if cov > 1e-4 {
+                let src = col.scale_alpha(cov * eff_op);
+                let idx = row_off + x;
+                fb.pixels[idx] = src.blend_over(fb.pixels[idx], blend);
+            }
+        }
+    }
+}
+
 fn compute_word_indices(glyphs: &[kyne_vector::PositionedGlyph]) -> Vec<usize> {
     let mut out = Vec::with_capacity(glyphs.len());
-    let mut word_idx = 0usize;
-    let mut prev_space = true;
+    let mut next_word = 0usize;
+    let mut cur_word = 0usize;
+    let mut in_latin_word = false;
+    let mut cjk_in_group = 0usize;
     for g in glyphs {
         if g.ch.is_whitespace() {
-            prev_space = true;
-            out.push(word_idx);
+            in_latin_word = false;
+            cjk_in_group = 0;
+            out.push(cur_word);
         } else if kyne_vector::is_cjk_char(g.ch) {
-            if !prev_space {
-                word_idx += 1;
+            in_latin_word = false;
+            if cjk_in_group == 0 || cjk_in_group >= 2 {
+                cur_word = next_word;
+                next_word += 1;
+                cjk_in_group = 1;
+            } else {
+                cjk_in_group += 1;
             }
-            out.push(word_idx);
-            word_idx += 1;
-            prev_space = true;
+            out.push(cur_word);
         } else {
-            if prev_space && !out.is_empty() {
-                word_idx += 1;
+            cjk_in_group = 0;
+            if !in_latin_word {
+                cur_word = next_word;
+                next_word += 1;
+                in_latin_word = true;
             }
-            prev_space = false;
-            out.push(word_idx);
+            out.push(cur_word);
         }
     }
     out

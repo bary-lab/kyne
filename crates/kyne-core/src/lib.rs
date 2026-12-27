@@ -3,6 +3,7 @@ pub mod dsl;
 pub mod motion;
 pub mod scene;
 pub mod spec;
+pub mod subtitles;
 
 pub use color::{
     BlendMode, Fill, GradientStop, LinearRgba, Rgba8, linear_to_srgb, linear_to_srgb_u8,
@@ -20,3 +21,7 @@ pub use scene::{
     Transform2D, Transition, TransitionKind,
 };
 pub use spec::KYNE_SPEC;
+pub use subtitles::{
+    CaptionChunk, SubtitleConfig, SubtitleCue, SubtitleStyle, SubtitleWord, chunk_subtitles,
+    parse_subtitles, synthesize_subtitle_layers,
+};

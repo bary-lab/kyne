@@ -66,6 +66,7 @@ fn evaluate_once(scene: &Scene) -> EvalReport {
     let scale = (320.0 / scene.canvas.width.max(1) as f32).min(1.0);
     probe_scene.canvas.width = ((scene.canvas.width as f32 * scale).round() as u32).max(64) & !1;
     probe_scene.canvas.height = ((scene.canvas.height as f32 * scale).round() as u32).max(36) & !1;
+    probe_scene.canvas.shutter_angle = 0.0;
     probe_scene.canvas.motion_samples = 1;
     // Scale layer transforms proportionally into probe coordinates
     scale_scene_for_probe(&mut probe_scene, scale);
@@ -220,13 +221,15 @@ fn evaluate_once(scene: &Scene) -> EvalReport {
                         time_sec: Some(t),
                     });
                 }
-                boxes.push((l.layer.id.clone(), x0, y0, x1, y1));
-
-                // WCAG 2.1 Text-vs-Background Contrast Ratio check on real rendered probe pixels
                 let is_matte_source = ev
                     .layers
                     .iter()
                     .any(|other| other.layer.mask.as_deref() == Some(l.layer.id.as_str()));
+                if !is_matte_source {
+                    boxes.push((l.layer.id.clone(), x0, y0, x1, y1));
+                }
+
+                // WCAG 2.1 Text-vs-Background Contrast Ratio check on real rendered probe pixels
                 let has_strong_shadow = l
                     .layer
                     .shadow

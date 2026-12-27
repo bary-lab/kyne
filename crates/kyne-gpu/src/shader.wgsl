@@ -34,6 +34,7 @@ struct Uniforms {
 @group(0) @binding(3) var<storage, read> overlay_rgba: array<u32>;
 @group(0) @binding(4) var<storage, read_write> out_rgba8: array<u32>;
 @group(0) @binding(5) var<storage, read_write> fb_c: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read_write> fb_accum: array<vec4<f32>>;
 
 fn srgb_to_lin(c: f32) -> f32 {
     if (c <= 0.04045) {
@@ -582,9 +583,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     if (u.mode == 6u) {
-        // Temporal accumulation: fb_b += fb_a * weight
+        // Temporal accumulation: fb_accum += fb_a * weight
         let w = u.grade2.w;
-        fb_b[idx] = fb_b[idx] + fb_a[idx] * w;
+        fb_accum[idx] = fb_accum[idx] + fb_a[idx] * w;
         return;
     }
 
@@ -747,14 +748,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     if (u.mode == 12u) {
-        // Copy fb_b -> fb_a (used after temporal motion blur accumulation)
-        fb_a[idx] = fb_b[idx];
+        // Copy fb_accum -> fb_a (used after temporal motion blur accumulation)
+        fb_a[idx] = fb_accum[idx];
         return;
     }
 
     if (u.mode == 13u) {
-        // Zero fb_b (reset temporal accumulation buffer)
-        fb_b[idx] = vec4<f32>(0.0);
+        // Zero fb_accum (reset temporal accumulation buffer)
+        fb_accum[idx] = vec4<f32>(0.0);
         return;
     }
 

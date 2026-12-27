@@ -745,3 +745,25 @@
   - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features --quiet`: **22/22 passed (0 warnings)** (`+3` new lite chaos tests).
   - `cargo clippy --workspace --all-targets -- -D warnings` & `cargo clippy -p kyne-cli --no-default-features --all-targets -- -D warnings`: **0 warnings**.
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.09 MiB` (`1,144,288 B`)** (`<= 1.5 MB` cap), **`kyne` = `2.48 MiB` (`2,596,288 B`)** (`<= 5.0 MB` cap).
+
+---
+
+## `v4.2.0` — Native `.srt`/`.vtt`/Whisper JSON Word-Level Animated Captions, True GPU/CPU 180° Shutter Motion Blur & Flagship Showcase 07
+- **Changes**:
+  - **Native Subtitle Parser & Word-Level TikTok/Reels/Shorts Captions**:
+    - Added zero-dependency `crates/kyne-core/src/subtitles.rs` supporting `.srt` (SubRip), `.vtt` (WebVTT + inline `<HH:MM:SS.mmm>` word timestamps), and Whisper JSON word-timestamp formats with full UTF-8 / CJK + Latin tokenization, HTML/ASS tag stripping, BOM/CRLF handling, and resilient malformed-timestamp recovery.
+    - Added declarative `subtitles "path.srt" [x=...] [y=...] [size=...] [style=pill|karaoke|cinema|boxed] [accent=...] [max_words=4] [font=...] [safe_margin=...]` DSL directive in `crates/kyne-core/src/dsl.rs` and documented it in `crates/kyne-core/src/spec.rs` (keeping `KYNE_SPEC` strictly `< 1,000` tokens).
+    - Added pixel-exact SDF rounded active-word highlight pill rendering (`active_pill`) + gapless CJK 2-char word grouping in `crates/kyne-cpu/src/compositor.rs` (automatically shared by both CPU `kyne-lite` and GPU `kyne` overlays) with broadcast-safe dark contrast pill backdrop and WCAG-adaptive ink polarity.
+  - **True Multi-Subframe Temporal Shutter Motion Blur (`shutter=180`) Across CPU & GPU**:
+    - Added `CanvasConfig::effective_motion_samples()` so setting `shutter=180` automatically runs 6-subframe temporal shutter accumulation across `[t - dt*shutter/720, t + dt*shutter/720]` while `shutter=0` stays strictly 1-sample (`0%` overhead).
+    - Fixed critical GPU `fb_b` aliasing bug in `crates/kyne-gpu/src/shader.wgsl` + `lib.rs` by adding a lazy `@group(0) @binding(6) fb_accum` storage buffer (16-byte stub at `shutter=0`, full HDR allocation only when `samples > 1`) so `shutter=180` composes cleanly alongside frosted `backdrop_blur`, Track Mattes, and 2.5D perspective tilt; also replaced fixed `MAX_PASSES_PER_FRAME=256` with dynamic `uniform_ring` growth so multi-subframe frames never truncate passes.
+    - Updated `crates/kyne-cpu/src/eval.rs` so fast QC probing clears `shutter_angle` and Track Matte source text layers do not emit false `text_overlap` warnings when paired with a rim glow.
+  - **Visual Polish on Showcase 06 & Brand-New Flagship Showcase 07**:
+    - Fixed Showcase 06 (`examples/showcase_06_video_composite_3d.kyne`): updated giant Track Matte title to `"KYNE 4.2"` with a luminous cyan silhouette rim (`title_rim`) eliminating dark-shadow `E`/`F` ambiguity, enlarged Flexbox HUD card labels (`size=21/38/23`), and re-rendered [`docs/assets/showcase_06_final.png`](./docs/assets/showcase_06_final.png) (`kyne eval`: **0 issues**).
+    - Authored Flagship Showcase 07 ([`examples/07_ai_shorts_srt_captions.kyne`](./examples/07_ai_shorts_srt_captions.kyne) + [`examples/assets/demo_shorts.srt`](./examples/assets/demo_shorts.srt)): 9:16 vertical AI Tech Shorts combining `.srt` auto-synced bilingual CJK+Latin active-word highlight pill captions, 180° shutter motion blur, 2.5D glass hero card, KPI chips, and live 1024-pt FFT visualizers; rendered [`docs/assets/showcase_07_final.png`](./docs/assets/showcase_07_final.png) (`kyne eval`: **0 issues**, CTO visually verified).
+  - **Version & Docs**: bumped workspace `4.1.0` → **`4.2.0`**, updated [`README.md`](./README.md) and [`README_ZH.md`](./README_ZH.md) for all 7 showcases.
+- **Verification**:
+  - `cargo clippy --workspace --all-targets -- -D warnings` & `cargo clippy -p kyne-cli --no-default-features --all-targets -- -D warnings`: **0 warnings**.
+  - `RUSTFLAGS="-D warnings" cargo test --workspace --quiet`: **63/63 passed** (`+8` new tests: 5 subtitle parser/synthesizer unit tests in `kyne-core` + 3 cross-platform CPU+GPU integration tests in `chaos_suite.rs` covering `.srt`/`.vtt`/Whisper JSON active-pill tracking, `shutter=180` motion blur energy + `fb_accum` isolation, and Showcase 07).
+  - `RUSTFLAGS="-D warnings" cargo test -p kyne-cli --no-default-features --quiet`: **25/25 passed** (`+3`).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.11 MiB` (`1,161,024 B`)** (`<= 1.5 MB` cap), **`kyne` = `2.51 MiB` (`2,629,552 B`)** (`<= 5.0 MB` cap).

@@ -1,0 +1,15 @@
+1
+00:00:00,000 --> 00:00:01,450
+Stop rendering Shorts in Chromium
+
+2
+00:00:01,500 --> 00:00:02,950
+Kyne hits 220 FPS native
+
+3
+00:00:03,000 --> 00:00:04,450
+自动同步 SRT 高光字幕
+
+4
+00:00:04,500 --> 00:00:06,200
+One 2.5MB binary ships Reels

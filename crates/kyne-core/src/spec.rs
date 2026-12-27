@@ -36,6 +36,7 @@ STROKE: `#HEX:WIDTH`.
   Props: `x,y,scale,sx,sy,rot,rx,ry,opacity,blur,reveal,karaoke,trim_start,trim_end,arc,zoom,shake,exp,bloom`.
 - `trans ID type=dissolve|wipe_left|wipe_right|wipe_up|slide_left|zoom_blur|radial|glitch t=S..E [layer=ID]`
 - `audio ID [src="f.wav"|synth=sub_hit|whoosh|chime|click|pad|pulse|riser|arp] [t=0] [dur=SEC] [freq=220] [vol=-6db] [pan=0] [fade=IN:OUT] [lowpass=HZ] [highpass=HZ]`
+- `subtitles "f.srt|.vtt|.json" [x=PX] [y=PX] [size=PX] [style=pill|karaoke|cinema|boxed] [accent=#HEX] [max_words=4] [font=PATH] [safe_margin=PX]`
 
 ## Example
 ```kyne

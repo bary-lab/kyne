@@ -1184,3 +1184,222 @@ fn chaos_cross_platform_malformed_dsl_and_cli_error_resilience() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn chaos_subtitles_srt_vtt_whisper_json_end_to_end_cpu_and_gpu() {
+    let dir = std::env::temp_dir().join("kyne_chaos_subtitles_v42");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // 1. SubRip (.srt) with 4 distinct words
+    let srt_path = dir.join("captions.srt");
+    std::fs::write(
+        &srt_path,
+        "1\n00:00:00,000 --> 00:00:02,000\nAlpha Beta Gamma Delta\n",
+    )
+    .unwrap();
+
+    // 2. WebVTT (.vtt) with inline timestamps & CJK
+    let vtt_path = dir.join("captions.vtt");
+    std::fs::write(
+        &vtt_path,
+        "WEBVTT\n\n00:00.000 --> 00:01.600\nKyne <00:00:00.500>pure <00:00:01.000>Rust\n",
+    )
+    .unwrap();
+
+    // 3. Whisper JSON with explicit word timestamps
+    let json_path = dir.join("whisper.json");
+    std::fs::write(
+        &json_path,
+        r#"{"segments":[{"start":0.0,"end":1.6,"text":"Fast GPU Reels","words":[{"word":"Fast","start":0.0,"end":0.5},{"word":"GPU","start":0.5,"end":1.0},{"word":"Reels","start":1.0,"end":1.6}]}]}"#,
+    )
+    .unwrap();
+
+    // 4. Malformed JSON must error cleanly through DSL `subtitles` directive
+    let bad_json = dir.join("broken.json");
+    std::fs::write(&bad_json, "{ \"segments\": [ not_json").unwrap();
+    let bad_script = format!(
+        "canvas 640x360 @30 dur=2.0\nsubtitles \"{}\" style=pill\n",
+        dsl_path(&bad_json)
+    );
+    assert!(
+        parse_scene(&bad_script).is_err(),
+        "malformed subtitle JSON should return Err cleanly"
+    );
+
+    // Render SRT `style=pill` with bright cyan accent (#38BDF8) and verify active pill moves left -> right!
+    let srt_script = format!(
+        r#"
+        canvas 640x360 @30 dur=2.0 bg=#040814
+        subtitles "{}" x=320 y=260 size=34 style=pill accent=#38BDF8 max_words=4 safe_margin=40
+        "#,
+        dsl_path(&srt_path)
+    );
+    let scene = parse_scene(&srt_script).expect("SRT subtitles scene parses");
+    assert!(scene.layers.len() >= 2, "expected synthesized pill backdrop + text layers");
+    assert!(scene.animations.len() >= 4, "expected per-word karaoke tracks");
+
+    fn cyan_centroid_x(rgba: &[u8], w: usize, h: usize) -> f64 {
+        let mut sum_x = 0.0f64;
+        let mut cnt = 0usize;
+        for y in (h / 2)..h {
+            for x in 0..w {
+                let o = (y * w + x) * 4;
+                // Bright cyan active pill pixels (high B & G, low R)
+                if rgba[o + 2] > 180 && rgba[o + 1] > 130 && rgba[o] < 120 {
+                    sum_x += x as f64;
+                    cnt += 1;
+                }
+            }
+        }
+        assert!(cnt > 200, "expected active cyan highlight pill pixels, got {cnt}");
+        sum_x / cnt as f64
+    }
+
+    // Frame 4 (~0.13s -> word 0 "Alpha") vs Frame 50 (~1.67s -> word 3 "Delta")
+    let cpu_early = render_frame(&scene, 4).to_rgba8_bytes();
+    let cpu_late = render_frame(&scene, 50).to_rgba8_bytes();
+    let cx_early = cyan_centroid_x(&cpu_early, 640, 360);
+    let cx_late = cyan_centroid_x(&cpu_late, 640, 360);
+    assert!(
+        cx_late > cx_early + 80.0,
+        "CPU active-word pill should move right across words: early={cx_early:.1}, late={cx_late:.1}"
+    );
+
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(640, 360) {
+        let gpu_early = gpu.render_frame_rgba8(&scene, 4).expect("GPU subtitle early");
+        let gpu_late = gpu.render_frame_rgba8(&scene, 50).expect("GPU subtitle late");
+        let g_early = cyan_centroid_x(&gpu_early, 640, 360);
+        let g_late = cyan_centroid_x(&gpu_late, 640, 360);
+        assert!(
+            g_late > g_early + 80.0,
+            "GPU active-word pill should move right across words: early={g_early:.1}, late={g_late:.1}"
+        );
+    }
+
+    // Also verify VTT (`karaoke`) and Whisper JSON (`boxed` + `cinema`) parse & render cleanly
+    for (p, style) in [(&vtt_path, "karaoke"), (&json_path, "boxed"), (&json_path, "cinema")] {
+        let sc = parse_scene(&format!(
+            "canvas 640x360 @30 dur=2.0 bg=#040814\nsubtitles \"{}\" style={style} accent=#F472B6\n",
+            dsl_path(p)
+        ))
+        .expect("subtitle variant parses");
+        let fb = render_frame(&sc, 20);
+        assert_eq!(fb.width, 640);
+        assert_eq!(fb.height, 360);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn chaos_shutter_motion_blur_cpu_and_gpu_energy_difference() {
+    // Fast horizontal motion + frosted glass backdrop card to verify GPU `fb_accum` never clobbers `fb_b`!
+    let base_body = r#"
+        rect glass_bg x=160 y=90 w=260 h=120 r=18 fill=#0F172ACC stroke=#38BDF844:1.5 backdrop_blur=10
+        rect runner x=40 y=90 w=24 h=56 r=6 fill=#FFFFFF
+        anim runner.x 40 -> 280 t=0.0..0.4 ease=linear
+    "#;
+    let scene_sharp = parse_scene(&format!(
+        "canvas 320x180 @30 dur=0.5 bg=#050816 shutter=0\n{base_body}"
+    ))
+    .unwrap();
+    // Notice NO explicit `samples=` — verifies `shutter=180` automatically enables multi-subframe blur!
+    let scene_blur = parse_scene(&format!(
+        "canvas 320x180 @30 dur=0.5 bg=#050816 shutter=180\n{base_body}"
+    ))
+    .unwrap();
+    assert_eq!(scene_sharp.canvas.effective_motion_samples(), 1);
+    assert!(scene_blur.canvas.effective_motion_samples() >= 4);
+
+    fn measure_horizontal_blur_spread(sharp: &[u8], blurred: &[u8]) -> (usize, f64) {
+        let mut diff_px = 0usize;
+        let mut total_delta = 0.0f64;
+        for (s, b) in sharp.as_chunks::<4>().0.iter().zip(blurred.as_chunks::<4>().0.iter()) {
+            let d = (s[0] as i32 - b[0] as i32).abs()
+                + (s[1] as i32 - b[1] as i32).abs()
+                + (s[2] as i32 - b[2] as i32).abs();
+            if d > 24 {
+                diff_px += 1;
+            }
+            total_delta += d as f64;
+        }
+        (diff_px, total_delta)
+    }
+
+    // Frame 6 (t = 0.20s, mid-motion at 600 px/sec -> 10 px shutter trail at 180° / 30fps!)
+    let cpu_sharp = render_frame(&scene_sharp, 6).to_rgba8_bytes();
+    let cpu_blur = render_frame(&scene_blur, 6).to_rgba8_bytes();
+    let (cpu_diff_px, cpu_delta) = measure_horizontal_blur_spread(&cpu_sharp, &cpu_blur);
+    assert!(
+        cpu_diff_px >= 150 && cpu_delta > 15_000.0,
+        "CPU shutter=180 should produce visible motion blur vs shutter=0: diff_px={cpu_diff_px}, delta={cpu_delta:.0}"
+    );
+
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(320, 180) {
+        let gpu_sharp = gpu.render_frame_rgba8(&scene_sharp, 6).expect("GPU sharp");
+        let gpu_blur = gpu.render_frame_rgba8(&scene_blur, 6).expect("GPU shutter=180");
+        let (gpu_diff_px, gpu_delta) = measure_horizontal_blur_spread(&gpu_sharp, &gpu_blur);
+        assert!(
+            gpu_diff_px >= 150 && gpu_delta > 15_000.0,
+            "GPU shutter=180 should produce visible motion blur vs shutter=0: diff_px={gpu_diff_px}, delta={gpu_delta:.0}"
+        );
+        // Also verify GPU shutter=180 matches CPU shutter=180 closely (proves fb_accum wasn't corrupted by backdrop_blur!)
+        let mut sum_err = 0u64;
+        for (c, g) in cpu_blur.as_chunks::<4>().0.iter().zip(gpu_blur.as_chunks::<4>().0.iter()) {
+            sum_err += (c[0] as i32 - g[0] as i32).unsigned_abs() as u64;
+            sum_err += (c[1] as i32 - g[1] as i32).unsigned_abs() as u64;
+            sum_err += (c[2] as i32 - g[2] as i32).unsigned_abs() as u64;
+        }
+        let mean_err = sum_err as f64 / (320.0 * 180.0 * 3.0);
+        assert!(
+            mean_err < 14.0,
+            "CPU vs GPU shutter=180 + backdrop_blur diverged: mean_err={mean_err:.2}/255"
+        );
+    }
+}
+
+#[test]
+fn chaos_showcase_07_ai_shorts_srt_captions_cpu_and_gpu() {
+    let script_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/07_ai_shorts_srt_captions.kyne");
+    let scene = parse_scene_from_path(&script_path).expect("Showcase 07 parses cleanly");
+    assert_eq!(scene.canvas.width, 1080);
+    assert_eq!(scene.canvas.height, 1920);
+    assert!(scene.canvas.shutter_angle >= 180.0);
+
+    // Full-resolution 1080x1920 deterministic QC must pass with 0 issues!
+    let (report, _) = evaluate_and_autofix(&scene, false);
+    assert!(
+        report.passed,
+        "Showcase 07 failed eval QC: {:?}",
+        report.issues
+    );
+
+    // Render scaled-down 360x640 vertical frame (keeping shutter=180!) across CPU & GPU for fast CI validation
+    let mut small = scene.clone();
+    small.reframe(360, 640);
+    small.canvas.motion_samples = 4;
+    let cpu_rgba = render_frame(&small, 72).to_rgba8_bytes();
+    let cpu_lit = cpu_rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[0] > 40 || px[1] > 40 || px[2] > 40)
+        .count();
+    assert!(cpu_lit > 10_000, "Showcase 07 CPU render unexpectedly dark: {cpu_lit}");
+
+    #[cfg(feature = "gpu")]
+    if let Some(mut gpu) = try_gpu(360, 640) {
+        let gpu_rgba = gpu.render_frame_rgba8(&small, 72).expect("Showcase 07 GPU render");
+        let gpu_lit = gpu_rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] > 40 || px[1] > 40 || px[2] > 40)
+            .count();
+        assert!(gpu_lit > 10_000, "Showcase 07 GPU render unexpectedly dark: {gpu_lit}");
+    }
+}

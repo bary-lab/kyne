@@ -359,6 +359,21 @@ fn estimate_text_box(
     (widest.max(sz), h)
 }
 
+impl CanvasConfig {
+    /// Effective temporal shutter accumulation sample count.
+    /// Returns `1` (zero overhead fast-path) when `shutter_angle <= 1.0`,
+    /// otherwise uses explicit `motion_samples` (`2..=16`) or a smooth default of `6`.
+    pub fn effective_motion_samples(&self) -> u32 {
+        if self.shutter_angle <= 1.0 {
+            1
+        } else if self.motion_samples > 1 {
+            self.motion_samples.clamp(2, 16)
+        } else {
+            6
+        }
+    }
+}
+
 impl Default for CanvasConfig {
     fn default() -> Self {
         Self {
@@ -655,6 +670,8 @@ pub enum LayerKind {
         karaoke: f32,
         #[serde(default)]
         highlight: Option<Fill>,
+        #[serde(default)]
+        active_pill: Option<Rgba8>,
         #[serde(default)]
         glow: Option<Shadow>,
     },
