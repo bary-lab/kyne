@@ -853,3 +853,94 @@ fn chaos_studio_http_server_live_endpoints() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn chaos_transparent_canvas_and_prores4444_alpha_mov() {
+    let dir = std::env::temp_dir().join("kyne_chaos_prores_v37");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let scene = parse_scene(
+        r#"
+        canvas 320x180 @30 dur=0.4 bg=transparent
+        grade aces exp=1.0
+        rect badge x=160 y=90 w=160 h=64 r=16 fill=#38BDF8FF
+        text lbl "ALPHA 4444" x=160 y=90 size=20 weight=700 fill=#0F172A
+        "#,
+    )
+    .expect("transparent scene parses");
+
+    // 1. CPU preserves true alpha: corner alpha == 0, center card alpha == 255
+    let cpu_rgba = render_frame(&scene, 0).to_rgba8_bytes();
+    let corner_a = cpu_rgba[(8 * 320 + 8) * 4 + 3];
+    let center_a = cpu_rgba[(90 * 320 + 160) * 4 + 3];
+    assert_eq!(corner_a, 0, "CPU transparent background must have alpha=0");
+    assert_eq!(center_a, 255, "CPU opaque badge must have alpha=255");
+
+    #[cfg(feature = "gpu")]
+    {
+        let mut gpu = kyne_gpu::GpuRenderer::new(320, 180).expect("GPU init");
+        let gpu_rgba = gpu.render_frame_rgba8(&scene, 0).expect("GPU alpha render");
+        assert_eq!(
+            gpu_rgba[(8 * 320 + 8) * 4 + 3],
+            0,
+            "GPU transparent background must have alpha=0"
+        );
+        assert_eq!(
+            gpu_rgba[(90 * 320 + 160) * 4 + 3],
+            255,
+            "GPU opaque badge must have alpha=255"
+        );
+    }
+
+    // 2. On macOS, encode real Apple VideoToolbox ProRes 4444 (.mov / ap4h) WITH alpha & roundtrip decode!
+    #[cfg(target_os = "macos")]
+    {
+        let out_mov = dir.join("lower_third_alpha.mov");
+        let mut enc = Mp4StreamEncoder::open_with_codec(
+            &out_mov,
+            320,
+            180,
+            30,
+            None,
+            EncoderBackend::NativeHw,
+            kyne_encode::VideoCodec::ProRes4444,
+        )
+        .expect("open ProRes 4444 encoder");
+        assert!(!enc.supports_direct_nv12(), "ProRes 4444 must use RGBA8 alpha path");
+        for fi in 0..scene.total_frames() {
+            let fb = render_frame(&scene, fi);
+            enc.push_rgba8_frame(&fb.to_rgba8_bytes())
+                .expect("push ProRes 4444 alpha frame");
+        }
+        enc.finish().expect("finish ProRes 4444 .mov");
+
+        let bytes = std::fs::read(&out_mov).expect("read .mov");
+        assert_eq!(&bytes[4..8], b"ftyp");
+        assert!(bytes.windows(4).any(|w| w == b"ap4h"), "missing ap4h fourcc");
+
+        // Round-trip decode via AVFoundation and verify alpha channel survived!
+        let (decoded, _) = kyne_cpu::load_video_frame_rgba8(
+            out_mov.to_str().unwrap(),
+            0.05,
+            0.0,
+            0.0,
+            None,
+            1.0,
+            false,
+        )
+        .expect("AVFoundation decode ProRes 4444 .mov");
+        let dec_corner_a = decoded.rgba[(8 * 320 + 8) * 4 + 3];
+        let dec_center_a = decoded.rgba[(90 * 320 + 160) * 4 + 3];
+        assert!(
+            dec_corner_a < 10,
+            "ProRes 4444 decoded corner should remain transparent, got alpha={dec_corner_a}"
+        );
+        assert!(
+            dec_center_a > 245,
+            "ProRes 4444 decoded foreground should remain opaque, got alpha={dec_center_a}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

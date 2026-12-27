@@ -13,6 +13,7 @@ pub enum VideoCodec {
     #[default]
     H264,
     Hevc,
+    ProRes4444,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -30,6 +31,7 @@ pub enum Mp4StreamEncoder {
         width: u32,
         height: u32,
         fps: u32,
+        codec: VideoCodec,
         video: apple_hw::VideoToolboxH264Encoder,
         audio: Option<AudioBuffer>,
     },
@@ -71,18 +73,24 @@ impl Mp4StreamEncoder {
             let pixels_per_sec = (width as f64) * (height as f64) * (fps.max(1) as f64);
             let factor = if codec == VideoCodec::Hevc { 0.085 } else { 0.13 };
             let bitrate = ((pixels_per_sec * factor).clamp(2_500_000.0, 35_000_000.0)) as i32;
-            let video = apple_hw::VideoToolboxH264Encoder::new_with_codec(
+            let mode = match codec {
+                VideoCodec::H264 => apple_hw::VtCodecMode::H264,
+                VideoCodec::Hevc => apple_hw::VtCodecMode::Hevc,
+                VideoCodec::ProRes4444 => apple_hw::VtCodecMode::ProRes4444,
+            };
+            let video = apple_hw::VideoToolboxH264Encoder::new_with_mode(
                 width,
                 height,
                 fps,
                 bitrate,
-                codec == VideoCodec::Hevc,
+                mode,
             )?;
             return Ok(Self::AppleHw {
                 out_path: out_path.as_ref().to_path_buf(),
                 width,
                 height,
                 fps,
+                codec,
                 video,
                 audio,
             });
@@ -101,7 +109,13 @@ impl Mp4StreamEncoder {
     pub fn supports_direct_nv12(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
-            matches!(self, Self::AppleHw { .. })
+            matches!(
+                self,
+                Self::AppleHw {
+                    codec: VideoCodec::H264 | VideoCodec::Hevc,
+                    ..
+                }
+            )
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -151,6 +165,7 @@ impl Mp4StreamEncoder {
                 width,
                 height,
                 fps,
+                codec,
                 video,
                 audio,
             } => {
@@ -173,6 +188,7 @@ impl Mp4StreamEncoder {
                         width,
                         height,
                         fps,
+                        is_prores4444: codec == VideoCodec::ProRes4444,
                         vps: &stream.vps,
                         sps: &stream.sps,
                         pps: &stream.pps,
@@ -193,6 +209,7 @@ pub fn available_encoders() -> &'static [&'static str] {
         &[
             "native-videotoolbox-h264-aac",
             "native-videotoolbox-hevc-aac",
+            "native-videotoolbox-prores4444-alpha",
             "pure-rust-gif89a",
             "png-sequence",
             "ffmpeg-pipe",

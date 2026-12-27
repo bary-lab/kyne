@@ -45,7 +45,7 @@ fn print_help(bin_name: &str) {
         "{bin_name} {} — AI-Native Headless GPU Programmatic Video & Motion Graphics Engine
 
 USAGE:
-  {bin_name} render <script.kyne> -o <out.mp4|out.gif|out.png|out.wav|dir/f_%04d.png> [--frame N] [--aspect 9:16|1:1|4:5|16:9] [--w W --h H] [--fps F] [--codec h264|hevc] [--gif-fps 20] [--gif-w 640] [--cpu] [--encoder auto|native|ffmpeg]
+  {bin_name} render <script.kyne> -o <out.mp4|out.mov|out.gif|out.png|out.wav|dir/f_%04d.png> [--frame N] [--aspect 9:16|1:1|4:5|16:9] [--w W --h H] [--fps F] [--codec h264|hevc|prores] [--gif-fps 20] [--gif-w 640] [--cpu] [--encoder auto|native|ffmpeg]
   {bin_name} preview <script.kyne> -o <sheet.png> [--aspect 9:16|1:1|4:5|16:9] [--cols 4] [--rows 2] [--tile-w 480] [--cpu]
   {bin_name} eval <script.kyne> [--autofix] [--write <fixed.json>]
   {bin_name} diff <a.png|a.kyne> <b.png|b.kyne> [--frame N] [-o diff.png]
@@ -395,8 +395,13 @@ pub fn render_scene_to_path_ex(
         return Ok(());
     }
 
-    if ext == "mp4" {
+    if ext == "mp4" || ext == "mov" {
         let total = scene.total_frames();
+        let effective_codec = if ext == "mov" && codec == VideoCodec::H264 {
+            VideoCodec::ProRes4444
+        } else {
+            codec
+        };
         let audio = if scene.audio.is_empty() {
             None
         } else {
@@ -409,7 +414,7 @@ pub fn render_scene_to_path_ex(
             scene.canvas.fps,
             audio,
             encoder_backend,
-            codec,
+            effective_codec,
         )?;
 
         #[cfg(feature = "gpu")]
@@ -613,6 +618,7 @@ fn cmd_render(args: &[String]) -> Result<(), String> {
                 if let Some(v) = args.get(i) {
                     codec = match v.to_ascii_lowercase().as_str() {
                         "hevc" | "h265" | "hvc1" => VideoCodec::Hevc,
+                        "prores" | "prores4444" | "ap4h" => VideoCodec::ProRes4444,
                         _ => VideoCodec::H264,
                     };
                 }

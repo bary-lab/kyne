@@ -25,7 +25,9 @@ type AudioConverterRef = *mut c_void;
 
 const K_CM_VIDEO_CODEC_TYPE_H264: u32 = 0x6176_6331; // 'avc1'
 const K_CM_VIDEO_CODEC_TYPE_HEVC: u32 = 0x6876_6331; // 'hvc1'
+const K_CM_VIDEO_CODEC_TYPE_PRORES_4444: u32 = 0x6170_3468; // 'ap4h'
 const K_CV_PIXEL_FORMAT_420V: u32 = 0x3432_3076; // '420v' NV12 video-range BT.709
+const K_CV_PIXEL_FORMAT_32BGRA: u32 = 0x4247_5241; // 'BGRA' 32-bit RGBA alpha for ProRes 4444
 const K_CF_NUMBER_SINT32_TYPE: isize = 3;
 const K_AUDIO_FORMAT_LINEAR_PCM: u32 = 0x6C70_636D; // 'lpcm'
 const K_AUDIO_FORMAT_MPEG4_AAC: u32 = 0x6161_6320; // 'aac '
@@ -151,6 +153,8 @@ unsafe extern "C" {
     );
     fn CVPixelBufferLockBaseAddress(pixel_buffer: CVPixelBufferRef, lock_flags: u64) -> CVReturn;
     fn CVPixelBufferUnlockBaseAddress(pixel_buffer: CVPixelBufferRef, unlock_flags: u64) -> CVReturn;
+    fn CVPixelBufferGetBaseAddress(pixel_buffer: CVPixelBufferRef) -> *mut u8;
+    fn CVPixelBufferGetBytesPerRow(pixel_buffer: CVPixelBufferRef) -> usize;
     fn CVPixelBufferGetBaseAddressOfPlane(
         pixel_buffer: CVPixelBufferRef,
         plane_index: usize,
@@ -266,8 +270,15 @@ unsafe extern "C" {
     fn AudioConverterDispose(in_audio_converter: AudioConverterRef) -> OSStatus;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VtCodecMode {
+    H264,
+    Hevc,
+    ProRes4444,
+}
+
 struct VtCollector {
-    is_hevc: bool,
+    mode: VtCodecMode,
     vps: Vec<u8>,
     sps: Vec<u8>,
     pps: Vec<u8>,
@@ -295,14 +306,16 @@ extern "C" fn vt_output_callback(
     }
 
     unsafe {
-        if collector.sps.is_empty() || collector.pps.is_empty() {
+        if collector.mode != VtCodecMode::ProRes4444
+            && (collector.sps.is_empty() || collector.pps.is_empty())
+        {
             let desc = CMSampleBufferGetFormatDescription(sample_buffer);
             if !desc.is_null() {
                 let mut ptr_out: *const u8 = ptr::null();
                 let mut len_out: usize = 0;
                 let mut count_out: usize = 0;
                 let mut nal_len: i32 = 0;
-                if collector.is_hevc {
+                if collector.mode == VtCodecMode::Hevc {
                     if CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
                         desc,
                         0,
@@ -399,6 +412,7 @@ extern "C" fn vt_output_callback(
 pub struct VideoToolboxH264Encoder {
     session: VTCompressionSessionRef,
     collector: Box<VtCollector>,
+    mode: VtCodecMode,
     width: u32,
     height: u32,
     fps: u32,
@@ -417,18 +431,18 @@ pub struct EncodedH264Stream {
 
 impl VideoToolboxH264Encoder {
     pub fn new(width: u32, height: u32, fps: u32, bitrate_bps: i32) -> Result<Self, String> {
-        Self::new_with_codec(width, height, fps, bitrate_bps, false)
+        Self::new_with_mode(width, height, fps, bitrate_bps, VtCodecMode::H264)
     }
 
-    pub fn new_with_codec(
+    pub fn new_with_mode(
         width: u32,
         height: u32,
         fps: u32,
         bitrate_bps: i32,
-        hevc: bool,
+        mode: VtCodecMode,
     ) -> Result<Self, String> {
         let mut collector = Box::new(VtCollector {
-            is_hevc: hevc,
+            mode,
             vps: Vec::new(),
             sps: Vec::new(),
             pps: Vec::new(),
@@ -439,10 +453,10 @@ impl VideoToolboxH264Encoder {
         let mut session: VTCompressionSessionRef = ptr::null_mut();
 
         unsafe {
-            let codec_fourcc = if hevc {
-                K_CM_VIDEO_CODEC_TYPE_HEVC
-            } else {
-                K_CM_VIDEO_CODEC_TYPE_H264
+            let codec_fourcc = match mode {
+                VtCodecMode::H264 => K_CM_VIDEO_CODEC_TYPE_H264,
+                VtCodecMode::Hevc => K_CM_VIDEO_CODEC_TYPE_HEVC,
+                VtCodecMode::ProRes4444 => K_CM_VIDEO_CODEC_TYPE_PRORES_4444,
             };
             let status = VTCompressionSessionCreate(
                 ptr::null(),
@@ -467,21 +481,6 @@ impl VideoToolboxH264Encoder {
             );
             let _ = VTSessionSetProperty(
                 session,
-                kVTCompressionPropertyKey_AllowFrameReordering,
-                kCFBooleanFalse as CFTypeRef,
-            );
-            let profile = if hevc {
-                kVTProfileLevel_HEVC_Main_AutoLevel
-            } else {
-                kVTProfileLevel_H264_High_AutoLevel
-            };
-            let _ = VTSessionSetProperty(
-                session,
-                kVTCompressionPropertyKey_ProfileLevel,
-                profile as CFTypeRef,
-            );
-            let _ = VTSessionSetProperty(
-                session,
                 kVTCompressionPropertyKey_ColorPrimaries,
                 kCVImageBufferColorPrimaries_ITU_R_709_2 as CFTypeRef,
             );
@@ -496,33 +495,51 @@ impl VideoToolboxH264Encoder {
                 kCVImageBufferYCbCrMatrix_ITU_R_709_2 as CFTypeRef,
             );
 
-            let br_num = CFNumberCreate(
-                ptr::null(),
-                K_CF_NUMBER_SINT32_TYPE,
-                (&bitrate_bps as *const i32) as *const c_void,
-            );
-            if !br_num.is_null() {
+            if mode != VtCodecMode::ProRes4444 {
                 let _ = VTSessionSetProperty(
                     session,
-                    kVTCompressionPropertyKey_AverageBitRate,
-                    br_num as CFTypeRef,
+                    kVTCompressionPropertyKey_AllowFrameReordering,
+                    kCFBooleanFalse as CFTypeRef,
                 );
-                CFRelease(br_num as CFTypeRef);
-            }
+                let profile = if mode == VtCodecMode::Hevc {
+                    kVTProfileLevel_HEVC_Main_AutoLevel
+                } else {
+                    kVTProfileLevel_H264_High_AutoLevel
+                };
+                let _ = VTSessionSetProperty(
+                    session,
+                    kVTCompressionPropertyKey_ProfileLevel,
+                    profile as CFTypeRef,
+                );
 
-            let gop: i32 = (fps.max(1) * 2) as i32;
-            let gop_num = CFNumberCreate(
-                ptr::null(),
-                K_CF_NUMBER_SINT32_TYPE,
-                (&gop as *const i32) as *const c_void,
-            );
-            if !gop_num.is_null() {
-                let _ = VTSessionSetProperty(
-                    session,
-                    kVTCompressionPropertyKey_MaxKeyFrameInterval,
-                    gop_num as CFTypeRef,
+                let br_num = CFNumberCreate(
+                    ptr::null(),
+                    K_CF_NUMBER_SINT32_TYPE,
+                    (&bitrate_bps as *const i32) as *const c_void,
                 );
-                CFRelease(gop_num as CFTypeRef);
+                if !br_num.is_null() {
+                    let _ = VTSessionSetProperty(
+                        session,
+                        kVTCompressionPropertyKey_AverageBitRate,
+                        br_num as CFTypeRef,
+                    );
+                    CFRelease(br_num as CFTypeRef);
+                }
+
+                let gop: i32 = (fps.max(1) * 2) as i32;
+                let gop_num = CFNumberCreate(
+                    ptr::null(),
+                    K_CF_NUMBER_SINT32_TYPE,
+                    (&gop as *const i32) as *const c_void,
+                );
+                if !gop_num.is_null() {
+                    let _ = VTSessionSetProperty(
+                        session,
+                        kVTCompressionPropertyKey_MaxKeyFrameInterval,
+                        gop_num as CFTypeRef,
+                    );
+                    CFRelease(gop_num as CFTypeRef);
+                }
             }
 
             let prep = VTCompressionSessionPrepareToEncodeFrames(session);
@@ -536,6 +553,7 @@ impl VideoToolboxH264Encoder {
         Ok(Self {
             session,
             collector,
+            mode,
             width,
             height,
             fps: fps.max(1),
@@ -642,6 +660,7 @@ impl VideoToolboxH264Encoder {
     }
 
     /// Encode one sRGB RGBA8 frame directly via hardware VideoToolbox (zero RGB24 copy!).
+    /// For ProRes 4444 (`ap4h`), uploads 32-bit BGRA preserving the full alpha channel.
     pub fn push_rgba8_frame(&mut self, rgba8: &[u8]) -> Result<(), String> {
         let w = self.width as usize;
         let h = self.height as usize;
@@ -651,14 +670,12 @@ impl VideoToolboxH264Encoder {
 
         let mut pb: CVPixelBufferRef = ptr::null_mut();
         unsafe {
-            let st = CVPixelBufferCreate(
-                ptr::null(),
-                w,
-                h,
-                K_CV_PIXEL_FORMAT_420V,
-                ptr::null(),
-                &mut pb,
-            );
+            let pix_fmt = if self.mode == VtCodecMode::ProRes4444 {
+                K_CV_PIXEL_FORMAT_32BGRA
+            } else {
+                K_CV_PIXEL_FORMAT_420V
+            };
+            let st = CVPixelBufferCreate(ptr::null(), w, h, pix_fmt, ptr::null(), &mut pb);
             if st != 0 || pb.is_null() {
                 return Err(format!("CVPixelBufferCreate failed ({st})"));
             }
@@ -682,13 +699,35 @@ impl VideoToolboxH264Encoder {
             );
 
             CVPixelBufferLockBaseAddress(pb, 0);
-            let y_base = CVPixelBufferGetBaseAddressOfPlane(pb, 0);
-            let y_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
-            let uv_base = CVPixelBufferGetBaseAddressOfPlane(pb, 1);
-            let uv_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
+            if self.mode == VtCodecMode::ProRes4444 {
+                let base = CVPixelBufferGetBaseAddress(pb);
+                let bpr = CVPixelBufferGetBytesPerRow(pb);
+                if !base.is_null() && bpr >= w * 4 {
+                    for y in 0..h {
+                        let src_row = &rgba8[y * w * 4..(y + 1) * w * 4];
+                        let dst_row = std::slice::from_raw_parts_mut(base.add(y * bpr), w * 4);
+                        for (s, d) in src_row
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+                        {
+                            d[0] = s[2]; // B
+                            d[1] = s[1]; // G
+                            d[2] = s[0]; // R
+                            d[3] = s[3]; // A (preserved for ProRes 4444 alpha!)
+                        }
+                    }
+                }
+            } else {
+                let y_base = CVPixelBufferGetBaseAddressOfPlane(pb, 0);
+                let y_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 0);
+                let uv_base = CVPixelBufferGetBaseAddressOfPlane(pb, 1);
+                let uv_stride = CVPixelBufferGetBytesPerRowOfPlane(pb, 1);
 
-            if !y_base.is_null() && !uv_base.is_null() {
-                rgba8_to_nv12_bt709(rgba8, w, h, y_base, y_stride, uv_base, uv_stride);
+                if !y_base.is_null() && !uv_base.is_null() {
+                    rgba8_to_nv12_bt709(rgba8, w, h, y_base, y_stride, uv_base, uv_stride);
+                }
             }
             CVPixelBufferUnlockBaseAddress(pb, 0);
 

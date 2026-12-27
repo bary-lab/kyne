@@ -19,6 +19,8 @@ pub struct Mp4TrackInput<'a> {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// When true, muxes as QuickTime `.mov` with Apple ProRes 4444 (`ap4h`, depth 32 alpha).
+    pub is_prores4444: bool,
     /// Optional HEVC VPS (when non-empty, muxes as `hvc1`/`hvcC` instead of `avc1`/`avcC`).
     pub vps: &'a [u8],
     pub sps: &'a [u8],
@@ -28,14 +30,14 @@ pub struct Mp4TrackInput<'a> {
     pub audio_samples: &'a [EncodedAudioSample],
 }
 
-/// Write a standards-compliant FastStart ISO-BMFF MP4 (`ftyp` + `moov` + `mdat`)
-/// with Rec.709 `colr` atom, H.264 `avc1`/`avcC`, and optional 48kHz stereo AAC-LC `mp4a`/`esds`.
+/// Write a standards-compliant FastStart ISO-BMFF MP4 / QuickTime MOV (`ftyp` + `moov` + `mdat`)
+/// supporting H.264 `avc1`, HEVC `hvc1`, Apple ProRes 4444 `ap4h` (with alpha), and AAC-LC `mp4a`.
 pub fn write_mp4_faststart(path: impl AsRef<Path>, input: &Mp4TrackInput<'_>) -> Result<(), String> {
     if input.video_samples.is_empty() {
-        return Err("cannot mux MP4 with 0 video frames".into());
+        return Err("cannot mux MP4/MOV with 0 video frames".into());
     }
-    if input.sps.is_empty() || input.pps.is_empty() {
-        return Err("cannot mux H.264 MP4 without SPS/PPS".into());
+    if !input.is_prores4444 && (input.sps.is_empty() || input.pps.is_empty()) {
+        return Err("cannot mux H.264/HEVC MP4 without SPS/PPS".into());
     }
 
     let path = path.as_ref();
@@ -46,7 +48,7 @@ pub fn write_mp4_faststart(path: impl AsRef<Path>, input: &Mp4TrackInput<'_>) ->
             .map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
     }
 
-    let ftyp = build_ftyp(!input.vps.is_empty());
+    let ftyp = build_ftyp(!input.vps.is_empty(), input.is_prores4444);
     let mdat_payload_len: u64 = input
         .video_samples
         .iter()
@@ -118,8 +120,14 @@ fn wrap_full_box(tag: &[u8; 4], version: u8, flags: u32, body: &[u8]) -> Vec<u8>
     wrap_box(tag, &full)
 }
 
-fn build_ftyp(is_hevc: bool) -> Vec<u8> {
+fn build_ftyp(is_hevc: bool, is_prores4444: bool) -> Vec<u8> {
     let mut b = Vec::new();
+    if is_prores4444 {
+        b.extend_from_slice(b"qt  "); // QuickTime major brand for ProRes 4444 alpha
+        b.extend_from_slice(&0x2005_0300u32.to_be_bytes());
+        b.extend_from_slice(b"qt  ");
+        return wrap_box(b"ftyp", &b);
+    }
     b.extend_from_slice(b"isom"); // major brand
     b.extend_from_slice(&0x0000_0200u32.to_be_bytes()); // minor version
     b.extend_from_slice(b"isom");
@@ -249,8 +257,10 @@ fn build_video_trak(
     let sample_count = input.video_samples.len() as u32;
     let media_dur = sample_count.saturating_mul(frame_delta);
 
-    let is_hevc = !input.vps.is_empty();
-    let codec_cfg_box = if is_hevc {
+    let is_hevc = !input.is_prores4444 && !input.vps.is_empty();
+    let codec_cfg_box = if input.is_prores4444 {
+        Vec::new()
+    } else if is_hevc {
         // ISO/IEC 14496-15 HEVCDecoderConfigurationRecord (`hvcC`)
         let mut hvcc = vec![
             1, // configurationVersion
@@ -304,7 +314,7 @@ fn build_video_trak(
     colr.push(0); // video range
     let colr_box = wrap_box(b"colr", &colr);
 
-    // avc1 / hvc1 visual sample entry
+    // avc1 / hvc1 / ap4h visual sample entry
     let mut entry = Vec::new();
     entry.extend_from_slice(&[0u8; 6]); // reserved
     entry.extend_from_slice(&1u16.to_be_bytes()); // data_ref_index
@@ -315,12 +325,26 @@ fn build_video_trak(
     entry.extend_from_slice(&0x0048_0000u32.to_be_bytes()); // vert 72 dpi
     entry.extend_from_slice(&0u32.to_be_bytes()); // reserved
     entry.extend_from_slice(&1u16.to_be_bytes()); // frame_count
-    entry.extend_from_slice(&[0u8; 32]); // compressorname
-    entry.extend_from_slice(&0x0018u16.to_be_bytes()); // depth 24
+    let mut comp_name = [0u8; 32];
+    if input.is_prores4444 {
+        let name = b"Apple ProRes 4444";
+        comp_name[0] = name.len() as u8;
+        comp_name[1..1 + name.len()].copy_from_slice(name);
+    }
+    entry.extend_from_slice(&comp_name); // compressorname (Pascal string)
+    let depth: u16 = if input.is_prores4444 { 0x0020 } else { 0x0018 }; // 32-bit RGBA alpha vs 24-bit
+    entry.extend_from_slice(&depth.to_be_bytes());
     entry.extend_from_slice(&(-1i16).to_be_bytes()); // pre_defined
     entry.extend_from_slice(&codec_cfg_box);
     entry.extend_from_slice(&colr_box);
-    let sample_entry_box = wrap_box(if is_hevc { b"hvc1" } else { b"avc1" }, &entry);
+    let fourcc = if input.is_prores4444 {
+        b"ap4h"
+    } else if is_hevc {
+        b"hvc1"
+    } else {
+        b"avc1"
+    };
+    let sample_entry_box = wrap_box(fourcc, &entry);
 
     let mut stsd_body = Vec::new();
     stsd_body.extend_from_slice(&1u32.to_be_bytes());

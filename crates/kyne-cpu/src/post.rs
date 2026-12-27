@@ -128,9 +128,15 @@ pub fn apply_cpu_post_grade(fb: &mut FrameBuffer, g: &GradeConfig, frame_index: 
                 *px = LinearRgba::new(0.0, 0.0, 0.0, 1.0);
                 continue;
             }
-            let mut r = px.r * g.exposure * (1.0 + g.temperature * 0.14);
-            let mut g_ch = px.g * g.exposure * (1.0 + g.tint * 0.10);
-            let mut b = px.b * g.exposure * (1.0 - g.temperature * 0.14);
+            let orig_a = px.a.clamp(0.0, 1.0);
+            if orig_a <= 1e-4 {
+                *px = LinearRgba::TRANSPARENT;
+                continue;
+            }
+            let inv_a = if orig_a < 0.999 { 1.0 / orig_a } else { 1.0 };
+            let mut r = px.r * inv_a * g.exposure * (1.0 + g.temperature * 0.14);
+            let mut g_ch = px.g * inv_a * g.exposure * (1.0 + g.tint * 0.10);
+            let mut b = px.b * inv_a * g.exposure * (1.0 - g.temperature * 0.14);
 
             if (g.contrast - 1.0).abs() > 1e-3 {
                 r = ((r - 0.18) * g.contrast + 0.18).max(0.0);
@@ -181,7 +187,7 @@ pub fn apply_cpu_post_grade(fb: &mut FrameBuffer, g: &GradeConfig, frame_index: 
                 b = srgb_to_linear(sb);
             }
 
-            *px = LinearRgba::new(r, g_ch, b, 1.0);
+            *px = LinearRgba::new(r * orig_a, g_ch * orig_a, b * orig_a, orig_a);
         }
     }
 }

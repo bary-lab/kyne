@@ -324,6 +324,9 @@ impl Fill {
 
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim();
+        if s.eq_ignore_ascii_case("transparent") || s.eq_ignore_ascii_case("none") {
+            return Some(Self::solid(Rgba8::new(0, 0, 0, 0)));
+        }
         if let Some(inner) = s
             .strip_prefix("linear(")
             .and_then(|v| v.strip_suffix(')'))

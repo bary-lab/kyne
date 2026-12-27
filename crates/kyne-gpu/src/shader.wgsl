@@ -647,10 +647,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     if (u.mode == 11u) {
-        // Cinema Post-Processing + Final Pack to RGBA8:
-        // Chromatic Aberration -> Exposure/Temp/Tint/Contrast/Sat -> Tone Map (ACES/AgX) -> Vignette -> Film Grain -> Letterbox
+        // Cinema Post-Processing + Final Pack to RGBA8 (preserving true straight alpha when bg=transparent):
         let chroma = u.grade2.x;
-        var col = fb_a[idx].rgb;
+        let orig_a = clamp(fb_a[idx].a, 0.0, 1.0);
+        if (orig_a <= 1e-4 && u.extra.w <= 0.5) {
+            out_rgba8[idx] = 0u;
+            return;
+        }
+        let inv_a = select(1.0, 1.0 / max(orig_a, 1e-4), orig_a < 0.999 && orig_a > 1e-4);
+        var col = fb_a[idx].rgb * inv_a;
         if (chroma > 1e-5) {
             let delta = (uv - vec2<f32>(0.5)) * chroma * dims;
             let rx = u32(clamp(i32(f32(gid.x) + delta.x), 0, i32(u.width) - 1));
@@ -730,12 +735,13 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         if (u.extra.w > 0.5) {
             // Store perceptual sRGB into fb_b for immediate GPU NV12 pack pass (mode 27)
-            fb_b[idx] = vec4<f32>(srgb, 1.0);
+            fb_b[idx] = vec4<f32>(srgb * orig_a, 1.0);
         } else {
             let r8 = u32(clamp(srgb.r * 255.0 + 0.5, 0.0, 255.0));
             let g8 = u32(clamp(srgb.g * 255.0 + 0.5, 0.0, 255.0));
             let b8 = u32(clamp(srgb.b * 255.0 + 0.5, 0.0, 255.0));
-            out_rgba8[idx] = r8 | (g8 << 8u) | (b8 << 16u) | (255u << 24u);
+            let a8 = u32(clamp(orig_a * 255.0 + 0.5, 0.0, 255.0));
+            out_rgba8[idx] = r8 | (g8 << 8u) | (b8 << 16u) | (a8 << 24u);
         }
         return;
     }

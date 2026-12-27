@@ -668,3 +668,15 @@
   - `RUSTFLAGS="-D warnings" cargo test --workspace` (**46/46 passed**), `cargo test -p kyne-cli --no-default-features` (**18/18 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
   - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.08 MiB` (`1,127,696 B`)**, **`kyne` = `2.46 MiB` (`2,579,680 B`)** (+17 KiB for full embedded studio!).
 - **Next-Round Plan (`v3.7.0`)**: **True End-to-End Alpha Transparency (`bg=transparent`) + Native Apple Silicon Hardware ProRes 4444 (`.mov` / `ap4h` with Real Alpha Channel!)** — enabling transparent lower-thirds, kinetic titles, and HUD overlays ready to drop straight into Final Cut Pro, DaVinci Resolve, and Premiere!
+
+---
+
+## `v3.7.0` — End-to-End Alpha Transparency (`bg=transparent`) & Native Apple ProRes 4444 (`.mov` / `ap4h` with Alpha!)
+- **Changes**:
+  - Added `bg=transparent` / `bg=none` support in `kyne-core::color::Fill::parse` and preserved true straight alpha end-to-end across BOTH `kyne-gpu` (`shader.wgsl` `mode 11u` unpremultiply -> grade -> exact `a8` pack) and `kyne-cpu` (`post.rs`).
+  - Added native Apple Silicon hardware **ProRes 4444 with Alpha (`ap4h`, `VideoCodec::ProRes4444`)** via VideoToolbox `32BGRA` (`apple_hw.rs`) + pure-Rust QuickTime `.mov` muxer (`ftyp 'qt  '`, sample entry `'ap4h'`, `depth = 32` alpha flag in `mp4_mux.rs`), auto-selected when outputting `.mov` or passing `--codec prores`.
+  - Added end-to-end round-trip alpha verification test `chaos_transparent_canvas_and_prores4444_alpha_mov` encoding transparent lower-third `.mov` via VideoToolbox ProRes 4444 and decoding it right back via `AVFoundation` confirming preserved `alpha == 0` background and `alpha == 255` foreground!
+- **Verification**:
+  - `RUSTFLAGS="-D warnings" cargo test --workspace` (**47/47 passed**), `cargo test -p kyne-cli --no-default-features` (**19/19 passed**), `cargo clippy --workspace --all-targets -- -D warnings` (**0 warnings**).
+  - Binary Sizes (`release-lite` arm64): **`kyne-lite` = `1.08 MiB` (`1,127,696 B`, +0 B!)**, **`kyne` = `2.46 MiB` (`2,579,744 B`, +64 B!)**.
+- **Next-Round Plan (`v3.8.0`)**: Author **Flagship Showcase 06 (`examples/showcase_06_video_composite_3d.kyne`, `1920×1080 @ 60fps`, `6.0s`)** showcasing ALL `v3.1–v3.7` breakthroughs in one cohesive commercial masterpiece: **Typography Track Matte revealing live hardware-decoded MP4 video**, **2.5D Perspective-Tilted Video Stage with VisionOS Specular Glare**, **Zero-Math Flexbox `row`/`col` Bento HUD**, **Native MP4/AAC Soundtrack Decoding + Beat-Synced FFT Equalizer**, and a companion transparent ProRes 4444 `.mov` lower-third — visually audited via `read_file`!
